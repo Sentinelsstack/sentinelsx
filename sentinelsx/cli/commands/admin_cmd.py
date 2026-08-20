@@ -1,0 +1,115 @@
+"""Admin CLI command (``sentinelsx admin``).
+
+Handles user management and vault setup/unlock. The vault is AES-256-GCM
+encrypted with a key derived from the master password (PBKDF2).
+"""
+
+from __future__ import annotations
+
+from ...core.auth import create_user, validate_role
+from ...core.config import Vault
+from ...core.database import init_db, get_session
+from ...core.utils import data_path
+from .._console import console, error, success
+
+
+def add_parser(subparsers) -> None:
+    """Register the ``admin`` subcommand."""
+    parser = subparsers.add_parser(
+        "admin", help="user management and vault setup"
+    )
+    action = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+
+    create = action.add_parser("create-user", help="create a user account")
+    create.add_argument("--username", required=True)
+    create.add_argument("--password", required=True, help="plaintext password")
+    create.add_argument("--role", default="viewer",
+                        choices=["admin", "operator", "viewer"])
+    create.set_defaults(func=create_user_cmd)
+
+    vault = action.add_parser("init-vault", help="create the encrypted secrets vault")
+    vault.add_argument("--master-password", required=True)
+    vault.add_argument("--secret", action="append", default=[], metavar="KEY=VALUE",
+                       help="initial secret (repeatable)")
+    vault.set_defaults(func=init_vault_cmd)
+
+    unlock = action.add_parser("unlock-vault", help="unlock the vault with the master password")
+    unlock.add_argument("--master-password", required=True)
+    unlock.set_defaults(func=unlock_vault_cmd)
+
+    keygen = action.add_parser("generate-keys",
+                               help="generate JWT/audit secrets into the vault")
+    keygen.add_argument("--master-password", required=True)
+    keygen.set_defaults(func=generate_keys_cmd)
+
+
+def run(args) -> None:
+    """Dispatch to the chosen admin sub-action."""
+    args.func(args)
+
+
+# -- actions ---------------------------------------------------------------
+
+def create_user_cmd(args) -> None:
+    """Create a user with a bcrypt-hashed password."""
+    try:
+        init_db()
+        validate_role(args.role)
+        user = create_user(args.username, args.password, args.role)
+    except Exception as exc:  # noqa: BLE001 - surface DB/validation errors
+        error(str(exc))
+        return
+    success(f"user '{user.username}' created with role '{user.role}'")
+
+
+def init_vault_cmd(args) -> None:
+    """Create the vault file with the given master password."""
+    vault = Vault(data_path("config", "vault.enc"))
+    try:
+        secrets = _parse_secrets(args.secret)
+        vault.create(args.master_password, secrets)
+    except Exception as exc:  # noqa: BLE001
+        error(str(exc))
+        return
+    success(f"vault created at {vault.path}")
+
+
+def unlock_vault_cmd(args) -> None:
+    """Unlock the vault and report the stored secret names."""
+    vault = Vault(data_path("config", "vault.enc"))
+    if not vault.exists():
+        error("no vault exists yet - run 'sentinelsx admin init-vault' first")
+        return
+    if not vault.unlock(args.master_password):
+        error("wrong master password or corrupt vault")
+        return
+    console.print(f"vault unlocked; stored secrets: {', '.join(vault.keys()) or '(none)'}")
+
+
+def generate_keys_cmd(args) -> None:
+    """Generate JWT + audit HMAC secrets and store them in the vault."""
+    from ...core.crypto import generate_secret
+
+    vault = Vault(data_path("config", "vault.enc"))
+    if not vault.exists():
+        error("no vault exists yet - run 'sentinelsx admin init-vault' first")
+        return
+    if not vault.unlock(args.master_password):
+        error("wrong master password")
+        return
+    for name in ("jwt_secret", "audit_hmac_key"):
+        if vault.get(name) is None:
+            vault.set(name, generate_secret().hex())
+    success(f"secrets ready: {', '.join(n for n in ('jwt_secret', 'audit_hmac_key'))}")
+
+
+# -- helpers ---------------------------------------------------------------
+
+def _parse_secrets(pairs: list) -> dict:
+    secrets = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise ValueError(f"invalid --secret {pair!r} (expected KEY=VALUE)")
+        key, _, value = pair.partition("=")
+        secrets[key.strip()] = value
+    return secrets

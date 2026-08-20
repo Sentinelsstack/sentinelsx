@@ -1,0 +1,253 @@
+"""Password auditing CLI command (``sentinelsx password``).
+
+Provides offline hash cracking, online credential brute-force, wordlist
+inspection and password generation. Authorised use only.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...modules.password import PasswordManager
+from .._console import console, error, print_json, print_table, section
+
+
+def add_parser(subparsers) -> None:
+    """Register the ``password`` subcommand."""
+    parser = subparsers.add_parser(
+        "password", help="password auditing: hash cracking, brute force, generation"
+    )
+    action = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
+
+    crack = action.add_parser("crack", help="crack a hash from a wordlist")
+    crack.add_argument("--hash", help="hash to crack (or use --hash-file)")
+    crack.add_argument("--hash-file", metavar="PATH",
+                       help="file of hashes, one per line (optionally user:hash)")
+    crack.add_argument("--algorithm", choices=["md5", "sha1", "sha224", "sha256",
+                                               "sha384", "sha512", "bcrypt"],
+                       help="hash algorithm (auto-detected when omitted)")
+    crack.add_argument("--wordlist", default="10k",
+                       help="wordlist key or path (see 'sentinelsx password lists')")
+    crack.add_argument("--mutations", action="store_true",
+                       help="also try leet/digit mutations of each candidate")
+    crack.add_argument("--max-attempts", type=int, default=None,
+                       help="stop after this many candidates")
+    crack.add_argument("--json", action="store_true", help="print raw JSON output")
+    crack.set_defaults(func=crack_cmd)
+
+    brute = action.add_parser("brute", help="online credential brute force")
+    brute.add_argument("--target", required=True, help="IP address or hostname")
+    brute.add_argument("--service", default="http-basic",
+                       choices=["http-basic", "http-form", "ssh", "tcp"],
+                       help="service to attack")
+    brute.add_argument("--port", type=int, default=None, help="service port")
+    brute.add_argument("--wordlist", default="10k",
+                       help="wordlist key or path")
+    brute.add_argument("--username", action="append", default=[], metavar="USER",
+                       help="username to try (repeatable; defaults to admin set)")
+    brute.add_argument("--path", default="/", help="URL path for HTTP services")
+    brute.add_argument("--ssl", action="store_true", help="use https")
+    brute.add_argument("--username-field", default="username",
+                       help="form username field name (http-form)")
+    brute.add_argument("--password-field", default="password",
+                       help="form password field name (http-form)")
+    brute.add_argument("--timeout", type=float, default=None,
+                       help="per-attempt timeout in seconds")
+    brute.add_argument("--delay", type=float, default=0.0,
+                       help="seconds between sequential attempts")
+    brute.add_argument("--max-attempts", type=int, default=None,
+                       help="stop after this many attempts")
+    brute.add_argument("--max-workers", type=int, default=1,
+                       help="parallel workers (>1 disables --delay)")
+    brute.add_argument("--json", action="store_true", help="print raw JSON output")
+    brute.set_defaults(func=brute_cmd)
+
+    lists = action.add_parser("lists", help="list bundled SecLists password wordlists")
+    lists.set_defaults(func=lists_cmd)
+
+    gen = action.add_parser("generate", help="generate password mutations from words")
+    gen.add_argument("--word", action="append", default=[], metavar="WORD",
+                     help="base word (repeatable)")
+    gen.add_argument("--wordlist", metavar="PATH",
+                     help="file of base words (one per line)")
+    gen.add_argument("--output", metavar="PATH", help="write candidates to a file")
+    gen.add_argument("--no-years", action="store_true",
+                     help="do not append years")
+    gen.add_argument("--no-suffixes", action="store_true",
+                     help="do not append common suffixes")
+    gen.add_argument("--no-leet", action="store_true",
+                     help="do not apply leet substitutions")
+    gen.set_defaults(func=generate_cmd)
+
+
+def run(args) -> None:
+    """Dispatch to the chosen password sub-action."""
+    args.func(args)
+
+
+# -- actions ---------------------------------------------------------------
+
+def crack_cmd(args) -> None:
+    """Crack a hash (or a file of hashes) from a wordlist."""
+    pm = PasswordManager()
+    try:
+        if args.hash_file:
+            hashes = _read_hash_lines(args.hash_file)
+            result = pm.crack_batch(
+                hashes,
+                algorithm=args.algorithm,
+                wordlist=args.wordlist,
+                mutations=args.mutations,
+                max_attempts=args.max_attempts,
+            )
+            section("Hash cracking")
+            if args.json:
+                print_json(result)
+                return
+            for entry in result["cracked"]:
+                console.print(
+                    f"[green][+][/green] {entry['hash']} -> [bold]{entry['password']}[/bold]"
+                )
+            console.print(
+                f"[bold]{result['found']}[/bold] of {result['total']} cracked "
+                f"in {result['attempts']} attempts"
+            )
+            return
+
+        if not args.hash:
+            error("--hash or --hash-file is required")
+            return
+        detected = pm.detect(args.hash)
+        algorithm = args.algorithm or detected
+        if algorithm == "unknown":
+            error(f"could not auto-detect algorithm for {args.hash[:32]!r}; use --algorithm")
+            return
+        console.print(
+            f"[bold cyan]Cracking[/bold cyan] {args.hash[:48]}{'...' if len(args.hash) > 48 else ''} "
+            f"[dim]({algorithm})[/dim]"
+        )
+        result = pm.crack(
+            args.hash,
+            algorithm=args.algorithm,
+            wordlist=args.wordlist,
+            mutations=args.mutations,
+            max_attempts=args.max_attempts,
+        )
+        if args.json:
+            print_json(result)
+            return
+        if result["found"]:
+            console.print(
+                f"[green][+] cracked:[/green] [bold]{result['password']}[/bold] "
+                f"({result['attempts']} attempts)"
+            )
+        else:
+            console.print(
+                f"[yellow][-] not found[/yellow] in wordlist "
+                f"[dim]({result['attempts']} attempts)[/dim]"
+            )
+    except Exception as exc:  # noqa: BLE001 - surface validation errors
+        error(str(exc))
+
+
+def brute_cmd(args) -> None:
+    """Run online credential brute force against a target."""
+    pm = PasswordManager()
+    try:
+        result = pm.brute(
+            args.target,
+            service=args.service,
+            port=args.port,
+            wordlist=args.wordlist,
+            usernames=args.username,
+            path=args.path,
+            ssl=args.ssl,
+            username_field=args.username_field,
+            password_field=args.password_field,
+            timeout=args.timeout,
+            delay=args.delay,
+            max_attempts=args.max_attempts,
+            max_workers=args.max_workers,
+        )
+    except Exception as exc:  # noqa: BLE001
+        error(str(exc))
+        return
+
+    if args.json:
+        print_json(result)
+        return
+
+    section(f"Brute force against {result['host']}:{result['port']} ({result['service']})")
+    if result.get("banner"):
+        console.print(f"[dim]banner:[/dim] {result['banner']}")
+    if result.get("note"):
+        console.print(f"[yellow]note:[/yellow] {result['note']}")
+        return
+    print_table(
+        ["Username", "Password"],
+        [(c["username"], c["password"]) for c in result["credentials"]],
+        title=f"Credentials ({result['attempts']} attempts)",
+    )
+    if not result["credentials"]:
+        console.print(f"[yellow]no valid credentials found[/yellow] ({result['attempts']} attempts)")
+
+
+def lists_cmd(args) -> None:
+    """List the bundled SecLists password wordlists."""
+    lists = PasswordManager().wordlists()
+    print_table(
+        ["Key", "File", "Present", "Size"],
+        [
+            (l["key"], l["file"], "yes" if l["present"] else "no",
+             f"{l['bytes']:,} bytes" if l["present"] else "-")
+            for l in lists
+        ],
+        title="Bundled password wordlists",
+    )
+
+
+def generate_cmd(args) -> None:
+    """Generate password mutations from base words."""
+    pm = PasswordManager()
+    words = list(args.word)
+    if args.wordlist:
+        words.extend(_read_word_lines(args.wordlist))
+    if not words:
+        error("--word or --wordlist is required")
+        return
+    try:
+        if args.output:
+            path = pm.generate_to_file(
+                args.output, words,
+                years=not args.no_years,
+                suffixes=not args.no_suffixes,
+                leet=not args.no_leet,
+            )
+            console.print(f"[green]wrote {path}[/green]")
+            return
+        seen = []
+        for base in words:
+            for candidate in pm.generate(
+                base,
+                years=not args.no_years,
+                suffixes=not args.no_suffixes,
+                leet=not args.no_leet,
+            ):
+                if candidate not in seen:
+                    seen.append(candidate)
+        console.print("\n".join(seen))
+    except Exception as exc:  # noqa: BLE001
+        error(str(exc))
+
+
+# -- helpers ---------------------------------------------------------------
+
+def _read_hash_lines(path: str) -> list:
+    text = Path(path).read_text(encoding="utf-8", errors="ignore")
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _read_word_lines(path: str) -> list:
+    text = Path(path).read_text(encoding="utf-8", errors="ignore")
+    return [line.strip() for line in text.splitlines()
+            if line.strip() and not line.startswith("#")]

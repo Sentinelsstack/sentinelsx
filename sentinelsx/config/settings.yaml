@@ -1,0 +1,60 @@
+# SentinelsX - non-sensitive settings template
+# Sensitive values (API keys, credentials, signing keys) live in the encrypted
+# vault (config/vault.enc), NOT here.
+#
+# Reference:   sentinelsx.core.config.Config
+# Overridden:  environment variables / CLI flags where documented
+
+general:
+  app_name: "SentinelsX"
+  version: "0.1.0"
+  default_role: "viewer"
+
+logging:
+  # Directory (relative to the project root) where the tamper-evident audit
+  # log is written.
+  dir: "logs"
+  audit_file: "audit.log"
+  verbose: false
+
+vault:
+  file: "vault.enc"
+
+database:
+  # Empty string => default file data/sentinelsx.db (SQLite). A custom SQLAlchemy
+  # URL (e.g. postgresql+psycopg://...) can be supplied here.
+  url: ""
+
+auth:
+  # Lifetime of issued JWT session tokens, in hours.
+  token_expiry_hours: 8
+  # JWT secret is generated at install time and stored in the vault under
+  # key "jwt_secret" (see install.sh).
+
+network:
+  scan:
+    # Default port specification used when none is given on the CLI.
+    default_ports: "1-1000"
+    # Connection timeout for a single probe, in seconds.
+    connect_timeout: 1.0
+    # Number of parallel probe workers.
+    max_workers: 100
+    # Scanner timeout for the whole run, in seconds.
+    overall_timeout: 300
+  recon:
+    dns_timeout: 3
+    http_timeout: 10
+    max_subdomains: 2000
+
+data_ops:
+  # Maximum input size accepted by the transformation engine, in bytes.
+  max_input_size: 10485760
+
+defensive:
+  # Log lines are treated as suspicious above this many failed logins.
+  max_failed_logins_before_alert: 5
+  # Severity strings sorted low -> high.
+  severities: ["info", "low", "medium", "high", "critical"]
+
+reporting:
+  output_dir: "reports"

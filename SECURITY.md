@@ -1,0 +1,38 @@
+# Security Policy
+
+SentinelsX is a penetration-testing and security-audit framework. Security is
+taken seriously in both the tool's *own* code and in how it is used.
+
+## Reporting a vulnerability
+
+Please **do not** open a public GitHub issue for security vulnerabilities.
+
+Instead, email the maintainers privately with:
+
+- The affected module/command and SentinelsX version.
+- A minimal reproducer (targets must be ones you own or are authorised to test).
+- Impact and any proposed fix.
+
+You will receive an acknowledgement within 3 business days. We will work with
+you to validate, fix and responsibly disclose the issue.
+
+## Responsible use
+
+- Only test systems you own or have explicit written authorisation to assess.
+- Respect the "Authorized use only" notice in the README and CLI epilog.
+- Unauthorised scanning, exploitation or credential attacks are illegal in
+  most jurisdictions. The operator is solely responsible for compliance.
+
+## Security foundations
+
+- Secrets are stored in an encrypted vault (`config/vault.enc`) using
+  AES-256-GCM under a PBKDF2-HMAC-SHA256 derived key.
+- Passwords are hashed with bcrypt; sessions use HS256 JWTs with RBAC.
+- The audit log is tamper-evident (HMAC-SHA256 chaining).
+- Input validation and shell-sanitisation prevent command injection/SSRF.
+
+## Supported versions
+
+| Version | Supported          |
+|---------|--------------------|
+| 0.1.x   | Active development |

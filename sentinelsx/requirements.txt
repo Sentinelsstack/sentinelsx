@@ -1,0 +1,22 @@
+# SentinelsX runtime dependencies.
+# Exact versions are pinned in requirements.lock for reproducible builds;
+# this file keeps permissive ranges so dev installs stay flexible.
+bcrypt>=4.1
+cryptography>=42.0
+PyYAML>=6.0
+PyJWT>=2.8
+requests>=2.31
+beautifulsoup4>=4.12
+dnspython>=2.6
+python-whois>=0.8
+scapy>=2.5
+rich>=13.7
+SQLAlchemy>=2.0
+APScheduler>=3.10
+Jinja2>=3.1
+reportlab>=4.1
+
+# Optional backends (native functionality works without these)
+# paramiko>=3.0        # SSH password brute-force backend (modules.password.brute_force)
+# pymetasploit3        # optional Metasploit RPC integration
+# python-nmap          # optional nmap binary backend

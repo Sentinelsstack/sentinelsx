@@ -1,0 +1,22 @@
+# SentinelsX runtime dependencies (exact pins for reproducible builds).
+# Generated from a clean Python 3.14 environment; regenerate with:
+#   pip freeze > requirements.lock
+bcrypt==5.0.0
+cryptography==50.0.0
+PyYAML==6.0.3
+PyJWT==2.13.0
+requests==2.34.2
+beautifulsoup4==4.15.0
+dnspython==2.8.0
+python-whois==0.9.6
+scapy==2.7.0
+rich==15.0.0
+SQLAlchemy==2.0.52
+APScheduler==3.11.3
+Jinja2==3.1.6
+reportlab==5.0.0
+
+# Optional backends (native functionality works without these)
+# paramiko>=3.0        # SSH password brute-force backend (modules.password.brute_force)
+# pymetasploit3        # optional Metasploit RPC integration
+# python-nmap          # optional nmap binary backend

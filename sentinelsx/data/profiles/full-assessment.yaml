@@ -1,0 +1,32 @@
+name: full-assessment
+steps:
+- type: recon
+  params:
+    target: 127.0.0.1
+    passive: true
+    dns: true
+    whois: true
+  key: recon
+  when: always
+  continue_on_error: false
+- type: scan
+  params:
+    target: 127.0.0.1
+    ports: '80'
+    scan_type: connect
+  key: scan
+  when: always
+  continue_on_error: false
+- type: defensive
+  params:
+    mode: assess
+  key: defensive
+  when: scan
+  continue_on_error: false
+- type: report
+  params:
+    format: html
+    output: reports/127.0.0.1-report.html
+  key: report
+  when: always
+  continue_on_error: false

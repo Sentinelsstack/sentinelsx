@@ -1,0 +1,35 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# --- Runtime / local environment (never commit) ---
+# Generated database, encrypted vault, signing keys, audit logs, reports.
+*.db
+config/vault.enc
+config/audit_hmac.key
+logs/
+reports/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# --- Tooling ---
+*.spec.bak

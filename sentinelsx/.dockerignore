@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+data/*.db
+data/sentinelsx.db
+logs/
+reports/
+config/vault.enc
+config/audit_hmac.key
+.git/
+.DS_Store
