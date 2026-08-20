@@ -88,6 +88,17 @@ The one-file build bundles the package, config and data directories into a
 single `sentinelsx.exe` (no Python required). Runtime state (SQLite database,
 encrypted vault, audit log) is written next to the executable.
 
+### Windows installer
+
+An Inno Setup installer (`installer/sentinelsx.iss`) packages the executable
+into `SentinelsX-Setup-<version>.exe` with start-menu/desktop shortcuts and an
+optional PATH entry. On GitHub, pushing a `v*` tag runs the release workflow
+and attaches both the bare exe and the installer to the release:
+
+```powershell
+iscc installer\sentinelsx.iss     # requires Inno Setup 6 + dist\sentinelsx.exe
+```
+
 ### Manual
 
 ```bash

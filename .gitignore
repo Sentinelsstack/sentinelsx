@@ -33,3 +33,4 @@ Thumbs.db
 
 # --- Tooling ---
 *.spec.bak
+installer/output/

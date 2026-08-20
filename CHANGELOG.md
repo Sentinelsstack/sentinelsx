@@ -24,6 +24,10 @@ All notable changes to SentinelsX are documented here. The format is based on
 - Product-level metadata: `LICENSE` (MIT), `SECURITY.md`, `CONTRIBUTING.md`,
   `CHANGELOG.md`, pinned `requirements.lock`, CI workflow (GitHub Actions),
   `.gitignore`.
+- **Distribution**: Inno Setup installer (`installer/sentinelsx.iss`) producing
+  `SentinelsX-Setup-*.exe`, app icon bundled into the binary, and a GitHub
+  release workflow that builds the exe + installer and attaches both to tagged
+  releases.
 
 ### Fixed
 

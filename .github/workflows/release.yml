@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r sentinelsx/requirements.txt
+          pip install pyinstaller
+
+      - name: Build standalone executable
+        run: pyinstaller sentinelsx.spec --noconfirm
+
+      - name: Smoke test executable
+        run: |
+          .\dist\sentinelsx.exe --version
+          .\dist\sentinelsx.exe password lists
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          winget install --id JRSoftware.InnoSetup --accept-source-agreements --accept-package-agreements
+          Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Programs\Inno Setup 6"
+
+      - name: Build installer
+        run: iscc installer\sentinelsx.iss
+
+      - name: Create release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: SentinelsX ${{ github.ref_name }}
+          body: |
+            Standalone Windows build of SentinelsX.
+            See CHANGELOG.md for release notes.
+          draft: false
+          prerelease: false
+          files: |
+            dist/sentinelsx.exe
+            installer/output/SentinelsX-Setup-*.exe
