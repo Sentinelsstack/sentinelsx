@@ -5,4 +5,6 @@ automation) is self-contained and importable independently, sharing the
 security foundation in :mod:`sentinelsx.core`.
 """
 
-__version__ = "0.1.0"
+from .. import __version__  # noqa: F401 - single source of truth
+
+__all__ = ["__version__"]

@@ -1,13 +1,14 @@
 """Unit tests for sentinelsx.core.crypto."""
 
 import pytest
+from cryptography.exceptions import InvalidTag
 
 from sentinelsx.core.crypto import (
     decrypt,
+    decrypt_text,
     derive_key,
     encrypt,
     encrypt_text,
-    decrypt_text,
     generate_salt,
     generate_secret,
     random_token,
@@ -55,7 +56,7 @@ def test_wrong_key_fails():
     key = generate_secret()
     other = generate_secret()
     cipher = encrypt(b"data", key)
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidTag):
         decrypt(cipher, other)
 
 
@@ -63,7 +64,7 @@ def test_tampered_ciphertext_fails():
     key = generate_secret()
     cipher = encrypt(b"authentic", key)
     tampered = cipher[:-4] + ("AAAA" if not cipher.endswith("AAAA") else "BBBB")
-    with pytest.raises(Exception):
+    with pytest.raises(InvalidTag):
         decrypt(tampered, key)
 
 

@@ -6,7 +6,7 @@ and automation layers share one interface.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from ...core.utils import validate_host
 from .dns import resolve_records
@@ -30,7 +30,7 @@ class Recon:
     def __init__(self, **options: Any) -> None:
         self.options = dict(options)
 
-    def run(self, target: str, **options: Any) -> Dict[str, Any]:
+    def run(self, target: str, **options: Any) -> dict[str, Any]:
         """Run the requested recon techniques against *target*.
 
         Args:
@@ -51,14 +51,13 @@ class Recon:
         zone = bool(opts.get("zone_transfer"))
         tech_url = opts.get("tech")
         wordlist = opts.get("wordlist_path")
+        dns_security = bool(opts.get("dns_security"))
 
-        result: Dict[str, Any] = {"target": target, "errors": []}
+        result: dict[str, Any] = {"target": target, "errors": []}
 
         if passive:
             try:
-                result["subdomains_passive"] = sorted(
-                    passive_enumeration(target)
-                )
+                result["subdomains_passive"] = sorted(passive_enumeration(target))
             except Exception as exc:  # noqa: BLE001 - report, don't abort
                 result["errors"].append(f"passive_enumeration: {exc}")
 
@@ -82,6 +81,14 @@ class Recon:
             except Exception as exc:  # noqa: BLE001
                 result["errors"].append(f"dns: {exc}")
 
+        if dns_security:
+            try:
+                from .dns_security import dns_security_report
+
+                result["dns_security"] = dns_security_report(target)
+            except Exception as exc:  # noqa: BLE001
+                result["errors"].append(f"dns_security: {exc}")
+
         if do_whois:
             try:
                 result["whois"] = lookup(target)
@@ -102,7 +109,7 @@ class Recon:
         """Return only the passively-discovered subdomains."""
         return sorted(passive_enumeration(domain))
 
-    def active(self, domain: str, wordlist_path: Optional[str] = None) -> list:
+    def active(self, domain: str, wordlist_path: str | None = None) -> list:
         """Return only the actively-discovered (resolving) subdomains."""
         return sorted(active_enumeration(domain, wordlist_path=wordlist_path))
 

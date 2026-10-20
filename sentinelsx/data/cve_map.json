@@ -1,0 +1,229 @@
+{
+  "_meta": {
+    "description": "Offline banner -> CVE correlation map. Match=regex against captured service banners/NSE output; 'fixed' is the first product version NO LONGER affected (inclusive comparison: banner version <= fixed means vulnerable). Add patterns by hand or replace the file with a generated NVD feed mapping. Only patterns whose regex group is named 'version' feed version-aware filtering.",
+    "license_notice": "CVE identifiers reference entries published by MITRE/NVD. Summaries are condensed."
+  },
+  "patterns": [
+    {
+      "product": "OpenSSH",
+      "match": "openssh[_/ ]?(p?)(?P<version>[0-9][0-9a-z._]*)",
+      "cves": [
+        {
+          "id": "CVE-2023-38408",
+          "introduced": "5.5",
+          "fixed": "9.3p2",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "Remote code execution via forwarded SSH agents."
+        },
+        {
+          "id": "CVE-2020-15778",
+          "fixed": "8.4p1",
+          "severity": "low",
+          "cvss": 4.3,
+          "summary": "openssh-askpass reads the passphrase from a FIFO."
+        },
+        {
+          "id": "CVE-2018-15473",
+          "fixed": "7.7",
+          "severity": "low",
+          "cvss": 5.3,
+          "summary": "Enumeration of valid usernames via malformed packets."
+        },
+        {
+          "id": "CVE-2016-10009",
+          "fixed": "7.3",
+          "severity": "high",
+          "cvss": 7.5,
+          "summary": "Agent forwarding RCE; arbitrary library loading."
+        }
+      ]
+    },
+    {
+      "product": "vsftpd",
+      "match": "vsftpd[ /]?(?P<version>[0-9][0-9a-z._]*)",
+      "cves": [
+        {
+          "id": "CVE-2011-0762",
+          "fixed": "2.3.5",
+          "severity": "critical",
+          "cvss": 10.0,
+          "summary": "Backdoor in the shipped 2.3.4 tarball (smiley trigger)."
+        }
+      ]
+    },
+    {
+      "product": "ProFTPD",
+      "match": "proftpd[ /]?(?P<version>[0-9][0-9a-z._]*)",
+      "cves": [
+        {
+          "id": "CVE-2015-3306",
+          "fixed": "1.3.5a",
+          "severity": "critical",
+          "cvss": 10.0,
+          "summary": "mod_copy: SITE CPFR/CPTTO copies files to arbitrary paths."
+        },
+        {
+          "id": "CVE-2019-18217",
+          "fixed": "1.3.6b",
+          "severity": "medium",
+          "cvss": 5.3,
+          "summary": "Off-path TCP injection into FTP control channel."
+        }
+      ]
+    },
+    {
+      "product": "nginx",
+      "match": "nginx[/ ](?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2023-44487",
+          "fixed": "1.25.4",
+          "severity": "high",
+          "cvss": 7.5,
+          "summary": "HTTP/2 Rapid Reset flooding DoS."
+        },
+        {
+          "id": "CVE-2021-23017",
+          "fixed": "1.21.0",
+          "severity": "high",
+          "cvss": 8.8,
+          "summary": "DNS resolver off-by-one enables one-byte memory overwrite / RCE."
+        },
+        {
+          "id": "CVE-2019-9511",
+          "fixed": "1.15.6",
+          "severity": "medium",
+          "cvss": 7.5,
+          "summary": "HTTP/2 SETTINGS DATA-LEDDoS (ImageData float DoS)."
+        }
+      ]
+    },
+    {
+      "product": "Apache httpd",
+      "match": "Apache[/ ](?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2021-41773",
+          "fixed": "2.4.50",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "Path traversal and RCE with mod_cgi/directory config."
+        },
+        {
+          "id": "CVE-2021-42013",
+          "fixed": "2.4.50",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "Incomplete fix to CVE-2021-41773; traversal + RCE."
+        },
+        {
+          "id": "CVE-2019-0211",
+          "fixed": "2.4.39",
+          "severity": "high",
+          "cvss": 7.8,
+          "summary": "Local privilege escalation via scoreboard corruption."
+        }
+      ]
+    },
+    {
+      "product": "Apache Tomcat",
+      "match": "tomcat[/ ](?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2017-12617",
+          "fixed": "7.0.82",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "JSP upload RCE with read-only=true bypass (BlankCookie)."
+        },
+        {
+          "id": "CVE-2019-0232",
+          "fixed": "9.0.17",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "CGI servlet argument injection on Windows (cmd /c)."
+        }
+      ]
+    },
+    {
+      "product": "Microsoft IIS",
+      "match": "iis[/ ](?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2017-7269",
+          "fixed": "6.0",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "WebDAV ScStoragePathFromUrl buffer overflow RCE."
+        }
+      ]
+    },
+    {
+      "product": "Redis",
+      "match": "Redis[ /]?(?P<version>v?[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2022-0543",
+          "fixed": "6.2.6",
+          "severity": "critical",
+          "cvss": 10.0,
+          "summary": "Lua sandbox escape (Debian/Ubuntu distribution builds)."
+        },
+        {
+          "id": "CVE-2019-10193",
+          "fixed": "5.0.7",
+          "severity": "high",
+          "cvss": 7.5,
+          "summary": "String encoding corruption in ziplist handling."
+        }
+      ]
+    },
+    {
+      "product": "MySQL",
+      "match": "mysql[/ ]?(?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2012-2122",
+          "fixed": "5.1.66",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "Auth bypass through truncated comparison (MariaDB too): constant zero equality."
+        }
+      ]
+    },
+    {
+      "product": "Microsoft SMB",
+      "match": "microsoft-?ds|smb",
+      "cves": [
+        {
+          "id": "CVE-2017-0144",
+          "fixed": "",
+          "severity": "critical",
+          "cvss": 8.1,
+          "summary": "EternalBlue SMBv1 kernel RCE (banner-level heuristic; verify SMBv1 first)."
+        }
+      ]
+    },
+    {
+      "product": "PHP",
+      "match": "PHP[/ ](?P<version>[0-9][0-9.]*)",
+      "cves": [
+        {
+          "id": "CVE-2012-1823",
+          "fixed": "5.4.2",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "php-cgi query-string argument injection RCE."
+        },
+        {
+          "id": "CVE-2019-11043",
+          "fixed": "7.3.14",
+          "severity": "critical",
+          "cvss": 9.8,
+          "summary": "FPM underflow enables remote code execution (nginx)."
+        }
+      ]
+    }
+  ]
+}

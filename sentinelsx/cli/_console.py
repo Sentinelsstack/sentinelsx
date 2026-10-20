@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -123,4 +124,4 @@ def print_table(
 
 def print_json(data: Any) -> None:
     """Render data as pretty JSON."""
-    console.print(json.dumps(data, indent=2, default=str))
+    console.print_json(json.dumps(data, indent=2, default=str))

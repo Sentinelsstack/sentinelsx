@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 #: Incident-response phases, in order.
 PHASES = ("detection", "containment", "eradication", "recovery")
@@ -53,9 +53,13 @@ class Incident:
     severity: str = "medium"
     phase: str = "detection"
     status: str = "open"
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    id: Optional[int] = None
+    created_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    updated_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    id: int = 0  # Assigned by IncidentManager; 0 means not yet persisted
 
     def to_dict(self) -> dict:
         return {
@@ -83,7 +87,7 @@ class IncidentManager:
 
     def __init__(self, persist: bool = False) -> None:
         self.persist = persist
-        self._incidents: Dict[int, Incident] = {}
+        self._incidents: dict[int, Incident] = {}
         self._next_id = 1
         if persist:
             from ...core.database import init_db
@@ -143,13 +147,14 @@ class IncidentManager:
         incident.updated_at = datetime.now(timezone.utc).isoformat()
         return incident
 
-    def get_incident(self, incident_id: int) -> Optional[Incident]:
+    def get_incident(self, incident_id: int) -> Incident | None:
         return self._incidents.get(incident_id)
 
-    def list_incidents(self) -> List[Dict[str, Any]]:
-        return [i.to_dict() for i in sorted(
-            self._incidents.values(), key=lambda i: i.id
-        )]
+    def list_incidents(self) -> list[dict[str, Any]]:
+        return [
+            i.to_dict()
+            for i in sorted(self._incidents.values(), key=lambda i: i.id or 0)
+        ]
 
     # -- helpers -----------------------------------------------------------
 
@@ -178,7 +183,7 @@ class IncidentManager:
                 DefensiveAction(
                     action_type=action_type,
                     description=f"[{incident.severity}] {incident.title}: "
-                                f"{incident.description}",
+                    f"{incident.description}",
                     status="open",
                 )
             )
@@ -189,9 +194,12 @@ class IncidentManager:
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     mgr = IncidentManager()
-    inc = mgr.log_incident("Suspected SQLi", "' OR 1=1 -- observed in login form", "high")
+    inc = mgr.log_incident(
+        "Suspected SQLi", "' OR 1=1 -- observed in login form", "high"
+    )
     mgr.advance_phase(inc.id, "containment")
     print("guidance:", mgr.guidance("containment"))
     print("incidents:", mgr.list_incidents())
     mgr.close_incident(inc.id)
-    print("closed:", mgr.get_incident(inc.id).status)
+    closed_inc = mgr.get_incident(inc.id)
+    print("closed:", closed_inc.status if closed_inc else "not found")

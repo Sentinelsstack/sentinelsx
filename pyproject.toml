@@ -1,0 +1,122 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinelsx"
+description = "A comprehensive, secure penetration-testing framework CLI (recon, scanning, exploitation, data transformation, defensive tooling)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "SentinelsX contributors" }]
+keywords = ["security", "pentest", "recon", "scanning", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+dynamic = ["version"]
+dependencies = [
+    "bcrypt>=4.1",
+    "cryptography>=42.0",
+    "PyYAML>=6.0",
+    "PyJWT>=2.8",
+    "requests>=2.31",
+    "beautifulsoup4>=4.12",
+    "dnspython>=2.6",
+    "python-whois>=0.8",
+    "scapy>=2.5",
+    "rich>=13.7",
+    "flask>=3.0",
+    "SQLAlchemy>=2.0",
+    "APScheduler>=3.10",
+    "Jinja2>=3.1",
+    "reportlab>=4.1",
+]
+
+[project.optional-dependencies]
+ssh = ["paramiko>=3.0"]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=4.1",
+    "pytest-xdist>=3.5",
+    "ruff>=0.5",
+    "black>=24.0",
+    "mypy>=1.10",
+    "types-requests>=2.31",
+    "types-PyYAML>=6.0",
+    "pip-audit>=2.7",
+]
+
+[project.scripts]
+sentinelsx = "sentinelsx.cli.main:main"
+
+[project.urls]
+Changelog = "https://github.com/sentinelsx/sentinelsx/blob/main/CHANGELOG.md"
+Issues = "https://github.com/sentinelsx/sentinelsx/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "sentinelsx.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["sentinelsx*"]
+
+[tool.setuptools.package-data]
+sentinelsx = [
+    "config/settings.yaml",
+    "data/wordlists/**/*",
+    "data/profiles/*",
+    "data/cve_map.json",
+    "web/templates/*",
+    "web/static/*",
+]
+
+[tool.mypy]
+
+[[tool.mypy.overrides]]
+# scapy ships partial typing generated at import time; mypy cannot see it.
+module = ["scapy", "scapy.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Third-party libraries without py.typed markers / official stubs.
+module = [
+    "scapy",
+    "scapy.*",
+    "whois",
+    "apscheduler",
+    "apscheduler.*",
+    "reportlab",
+    "reportlab.*",
+    "paramiko",
+]
+ignore_missing_imports = true
+
+[tool.ruff]
+# Ruff configuration for SentinelsX (single source of truth - the former
+# sentinelsx/ruff.toml was removed so the repo root and the package share
+# one configuration).
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E4",  # pycodestyle errors (subset)
+    "E7",  # pycodestyle warnings (naming, statements)
+    "E9",  # pycodestyle runtime errors
+    "F",   # pyflakes
+    "I",   # import ordering
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Integration tests unpack (code, out, err) tuples even when some values
+# are unused; that symmetry is intentional.
+"sentinelsx/tests/integration/*" = ["F841"]

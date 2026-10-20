@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SentinelsX Console &mdash; Sign in</title>
+  <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .login-card {
+      max-width: 22rem; width: 100%; margin: 0 auto;
+      display: flex; flex-direction: column; gap: .8rem;
+    }
+    .login-card label { display: block; margin-bottom: .25rem; font-weight: 600; }
+    .login-card input { width: 100%; box-sizing: border-box; }
+    .login-error { color: #ff6b6b; font-weight: 600; }
+    .login-hint { opacity: .65; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <section class="panel login-card">
+    <img class="login-logo" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h2>Sign in</h2>
+    {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
+    <form id="login-form">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password">
+      </div>
+      <button type="submit" class="run-btn">Sign in</button>
+    </form>
+    <p class="login-hint">Authorized use only. Your session is audited.</p>
+  </section>
+
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value,
+            password: document.getElementById("password").value,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          window.location.href = "/";
+        } else {
+          const err = document.querySelector(".login-error") || document.createElement("p");
+          err.className = "login-error";
+          err.textContent = data.error || "sign-in failed";
+          if (!err.parentNode) e.target.prepend(err);
+          btn.disabled = false;
+        }
+      } catch (err) {
+        alert("Could not reach the server: " + err);
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

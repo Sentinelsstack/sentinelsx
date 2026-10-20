@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 #: Common insecure ports that should not be exposed.
 _INSECURE_PORTS = {
@@ -31,7 +31,7 @@ _INSECURE_PORTS = {
 }
 
 
-def run_checks(scan_result: Any = None) -> Dict[str, Any]:
+def run_checks(scan_result: Any = None) -> dict[str, Any]:
     """Run every hardening check and aggregate the results.
 
     Args:
@@ -41,7 +41,7 @@ def run_checks(scan_result: Any = None) -> Dict[str, Any]:
     Returns:
         ``{"checks": [...], "summary": {"pass", "fail", "warn", "unknown"}}``.
     """
-    checks: List[Dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
     checks.append(check_password_policy())
     checks.append(check_ssh_password_auth())
     if scan_result is not None:
@@ -55,14 +55,14 @@ def run_checks(scan_result: Any = None) -> Dict[str, Any]:
     return {"checks": checks, "summary": summary}
 
 
-def check_password_policy() -> Dict[str, Any]:
+def check_password_policy() -> dict[str, Any]:
     """Inspect the local password policy (Windows/Linux)."""
     if _is_windows():
         return _check_windows_password_policy()
     return _check_linux_password_policy()
 
 
-def check_open_ports(scan_result: Any) -> Dict[str, Any]:
+def check_open_ports(scan_result: Any) -> dict[str, Any]:
     """Review open ports for insecure services.
 
     Args:
@@ -93,7 +93,7 @@ def check_open_ports(scan_result: Any) -> Dict[str, Any]:
             "status": "fail",
             "finding": "insecure services exposed: " + ", ".join(exposed),
             "recommendation": "close or firewall these services; use encrypted "
-                              "alternatives (SSH, SFTP, HTTPS).",
+            "alternatives (SSH, SFTP, HTTPS).",
         }
     return {
         "check": "insecure open ports",
@@ -103,7 +103,7 @@ def check_open_ports(scan_result: Any) -> Dict[str, Any]:
     }
 
 
-def check_ssh_password_auth(config_path: Optional[str] = None) -> Dict[str, Any]:
+def check_ssh_password_auth(config_path: str | None = None) -> dict[str, Any]:
     """Check whether SSH allows password authentication.
 
     Looks for ``PasswordAuthentication yes`` in the OpenSSH server config. On
@@ -151,7 +151,7 @@ def check_ssh_password_auth(config_path: Optional[str] = None) -> Dict[str, Any]
                 "check": "SSH password authentication",
                 "status": "warn",
                 "finding": "sshd_config present but PasswordAuthentication "
-                           "is not set explicitly",
+                "is not set explicitly",
                 "recommendation": "set PasswordAuthentication no explicitly",
             }
     return {
@@ -164,17 +164,18 @@ def check_ssh_password_auth(config_path: Optional[str] = None) -> Dict[str, Any]
 
 # -- platform-specific password policy -------------------------------------
 
+
 def _is_windows() -> bool:
     import sys
 
     return sys.platform.startswith("win")
 
 
-def _check_windows_password_policy() -> Dict[str, Any]:
+def _check_windows_password_policy() -> dict[str, Any]:
     """Parse ``net accounts`` output on Windows."""
     try:
         out = subprocess.run(
-            ["net", "accounts"], capture_output=True, text=True, timeout=15
+            ["net", "accounts"], capture_output=True, text=True, timeout=15, check=False
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return _policy_unknown()
@@ -192,27 +193,31 @@ def _check_windows_password_policy() -> Dict[str, Any]:
         "finding": "; ".join(failures) if failures else "password policy acceptable",
         "recommendation": (
             "require >= 12-char passwords and a lockout threshold after "
-            "failed attempts" if failures else ""
+            "failed attempts"
+            if failures
+            else ""
         ),
     }
 
 
-def _net_accounts_value(text: str, label: str) -> Optional[str]:
-    m = re.search(rf"{re.escape(label)}\s*:?\s*([^\r\n]+)", text, re.I)
+def _net_accounts_value(text: str, label: str) -> str | None:
+    m = re.search(rf"{re.escape(label)}\s*:?\s*([^\r\n]+)", text, re.IGNORECASE)
     return m.group(1).strip() if m else None
 
 
-def _check_linux_password_policy() -> Dict[str, Any]:
+def _check_linux_password_policy() -> dict[str, Any]:
     """Inspect common Linux password-policy files (best-effort)."""
     findings = []
     login_defs = Path("/etc/login.defs")
     if login_defs.is_file():
         text = login_defs.read_text(encoding="utf-8", errors="ignore")
-        m = re.search(r"^\s*PASS_MIN_LEN\s+(\d+)", text, re.M)
+        m = re.search(r"^\s*PASS_MIN_LEN\s+(\d+)", text, re.MULTILINE)
         if m and int(m.group(1)) < 12:
             findings.append("PASS_MIN_LEN below 12")
     pam_path = Path("/etc/pam.d/common-password")
-    if pam_path.is_file() and "pam_pwquality" not in pam_path.read_text(encoding="utf-8", errors="ignore"):
+    if pam_path.is_file() and "pam_pwquality" not in pam_path.read_text(
+        encoding="utf-8", errors="ignore"
+    ):
         findings.append("pam_pwquality not enforcing password quality")
     return {
         "check": "password policy",
@@ -222,7 +227,7 @@ def _check_linux_password_policy() -> Dict[str, Any]:
     }
 
 
-def _policy_unknown() -> Dict[str, Any]:
+def _policy_unknown() -> dict[str, Any]:
     return {
         "check": "password policy",
         "status": "unknown",
@@ -231,7 +236,7 @@ def _policy_unknown() -> Dict[str, Any]:
     }
 
 
-def _open_ports_not_run() -> Dict[str, Any]:
+def _open_ports_not_run() -> dict[str, Any]:
     return {
         "check": "insecure open ports",
         "status": "unknown",

@@ -13,11 +13,14 @@ write.
 from __future__ import annotations
 
 import base64
+import binascii
+import copy
 import json
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
+from cryptography.exceptions import InvalidTag
 
 from .crypto import PBKDF2_ITERATIONS, decrypt, derive_key, encrypt, generate_salt
 from .utils import data_path, resource_path
@@ -28,6 +31,41 @@ PROJECT_ROOT = resource_path()
 #: Marker written to the vault so a wrong password never yields valid data.
 _VAULT_MAGIC = "SENTINELSX_VAULT_V1"
 
+#: Process-wide configuration override (set by ``--config``).
+_CONFIG_DIR_OVERRIDE: Path | None = None
+_CONFIG_FILE_OVERRIDE: Path | None = None
+
+
+def set_config_dir(path: str | Path | None) -> None:
+    """Point every :class:`Config` instance at *path*.
+
+    *path* may be a settings **file** (used verbatim) or a **directory**
+    (its ``settings.yaml`` is loaded).  ``None`` clears the override and
+    restores the bundled ``config/`` folder.
+    """
+    global _CONFIG_DIR_OVERRIDE, _CONFIG_FILE_OVERRIDE
+    if path is None:
+        _CONFIG_DIR_OVERRIDE = None
+        _CONFIG_FILE_OVERRIDE = None
+        return
+    candidate = Path(path)
+    if candidate.is_dir():
+        _CONFIG_DIR_OVERRIDE = candidate
+        _CONFIG_FILE_OVERRIDE = None
+    else:
+        _CONFIG_DIR_OVERRIDE = candidate.parent
+        _CONFIG_FILE_OVERRIDE = candidate
+
+
+def get_config_dir() -> Path | None:
+    """Return the active configuration directory override (or ``None``)."""
+    return _CONFIG_DIR_OVERRIDE
+
+
+def get_config_file() -> Path | None:
+    """Return the explicit settings-file override (or ``None``)."""
+    return _CONFIG_FILE_OVERRIDE
+
 
 class Config:
     """Loads and exposes ``config/settings.yaml`` values.
@@ -35,18 +73,35 @@ class Config:
     Example::
 
         cfg = Config()
-        cfg.get("scan.default_ports")       # "1-1000"
-        cfg.get("logging.dir", "logs")      # fallback default
+        cfg.get("network.scan.default_ports")       # "1-1000"
+        cfg.get("logging.dir", "logs")              # fallback default
+
+    A process-wide override can be set with :func:`set_config_dir` - the CLI's
+    ``--config PATH`` flag uses it so every module picks the same file up.
     """
 
-    def __init__(self, config_dir: Optional[Path] = None) -> None:
-        self.config_dir = Path(config_dir) if config_dir else PROJECT_ROOT / "config"
+    def __init__(self, config_dir: Path | None = None) -> None:
+        self.config_dir = (
+            Path(config_dir)
+            if config_dir
+            else (_CONFIG_DIR_OVERRIDE or PROJECT_ROOT / "config")
+        )
+        #: Explicit settings file (from ``--config``); overrides the default
+        #: ``<config_dir>/settings.yaml`` name.
+        self._file_override = _CONFIG_FILE_OVERRIDE if config_dir is None else None
         self._settings: dict = {}
         self.reload()
 
+    @property
+    def settings_path(self) -> Path:
+        """Path of the settings file this instance reads."""
+        if self._file_override is not None:
+            return self._file_override
+        return self.config_dir / "settings.yaml"
+
     def reload(self) -> None:
-        """(Re)load settings from ``settings.yaml`` if present."""
-        path = self.config_dir / "settings.yaml"
+        """(Re)load settings from the settings file if present."""
+        path = self.settings_path
         if path.exists():
             with path.open("r", encoding="utf-8") as fh:
                 loaded = yaml.safe_load(fh) or {}
@@ -65,11 +120,7 @@ class Config:
 
     def as_dict(self) -> dict:
         """Return a deep copy of the loaded settings."""
-        return dict(self._settings)
-
-    @property
-    def settings_path(self) -> Path:
-        return self.config_dir / "settings.yaml"
+        return copy.deepcopy(self._settings)
 
     @property
     def vault_path(self) -> Path:
@@ -93,9 +144,11 @@ class Vault:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
-        self._key: Optional[bytes] = None
-        self._salt: Optional[bytes] = None
+        self._key: bytes | None = None
+        self._salt: bytes | None = None
         self._data: dict = {}
+        #: Reason of the last failed :meth:`unlock` (``None`` after success).
+        self.last_error: str | None = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -108,7 +161,7 @@ class Vault:
         """``True`` if the vault file already exists on disk."""
         return self.path.exists()
 
-    def create(self, master_password: str, secrets: Optional[dict] = None) -> None:
+    def create(self, master_password: str, secrets: dict | None = None) -> None:
         """Create a new vault file with a fresh salt and key.
 
         Refuses to overwrite an existing vault.
@@ -131,9 +184,12 @@ class Vault:
 
         Returns:
             ``True`` on success, ``False`` if the password is wrong, the file
-            is missing, or the file is corrupt/tampered with.
+            is missing, or the file is corrupt/tampered with.  The reason is
+            available afterwards as :attr:`last_error`.
         """
+        self.last_error = None
         if not self.path.exists():
+            self.last_error = "no vault file"
             return False
         try:
             header = json.loads(self.path.read_text(encoding="utf-8"))
@@ -142,9 +198,15 @@ class Vault:
             key = derive_key(master_password, salt, iterations)
             plaintext = decrypt(header["data"], key)
             payload = json.loads(plaintext.decode("utf-8"))
-        except Exception:
+        except InvalidTag:
+            # AES-GCM authentication failed: wrong password or tampered file.
+            self.last_error = "wrong master password (or the vault was tampered with)"
+            return False
+        except (json.JSONDecodeError, KeyError, ValueError, binascii.Error) as exc:
+            self.last_error = f"corrupt or unreadable vault ({exc})"
             return False
         if payload.get("magic") != _VAULT_MAGIC:
+            self.last_error = "vault header is not a SentinelsX vault"
             return False
         self._key = key
         self._salt = salt

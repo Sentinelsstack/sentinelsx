@@ -15,11 +15,11 @@ All requests carry a timeout and a User-Agent; the domain is validated with
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Iterable, List, Optional, Set
 
 import dns.resolver
 import requests
 
+from ...core.http_proxy import proxies
 from ...core.utils import validate_domain
 
 #: Default timeout (seconds) for every HTTP request made by this module.
@@ -36,11 +36,11 @@ USER_AGENT = "SentinelsX/0.1.0 (reconnaissance; contact: local operator)"
 
 def passive_enumeration(
     domain: str,
-    virustotal_key: Optional[str] = None,
-    securitytrails_key: Optional[str] = None,
+    virustotal_key: str | None = None,
+    securitytrails_key: str | None = None,
     timeout: int = HTTP_TIMEOUT,
     max_results: int = MAX_RESULTS,
-) -> Set[str]:
+) -> set[str]:
     """Collect subdomains from passive sources without touching the target.
 
     Always queries crt.sh (no API key required). If *virustotal_key* or
@@ -59,7 +59,7 @@ def passive_enumeration(
         when present in the sources).
     """
     domain = validate_domain(domain)
-    found: Set[str] = set()
+    found: set[str] = set()
 
     found |= _from_crtsh(domain, timeout=timeout, max_results=max_results)
     if not found:  # crt.sh is frequently down; fall back to key-free sources.
@@ -80,9 +80,9 @@ def passive_enumeration(
 
 def active_enumeration(
     domain: str,
-    wordlist_path: Optional[str] = None,
+    wordlist_path: str | None = None,
     timeout: int = DNS_TIMEOUT,
-) -> Set[str]:
+) -> set[str]:
     """Brute-force subdomains by resolving ``<word>.<domain>`` records.
 
     Uses the default wordlist ``data/wordlists/subdomains.txt`` unless
@@ -99,9 +99,9 @@ def active_enumeration(
     """
     domain = validate_domain(domain)
     words = _load_wordlist(wordlist_path)
-    found: Set[str] = set()
+    found: set[str] = set()
 
-    def _resolves(word: str) -> Optional[str]:
+    def _resolves(word: str) -> str | None:
         resolver = dns.resolver.Resolver()
         resolver.lifetime = timeout
         resolver.timeout = timeout
@@ -129,7 +129,7 @@ def active_enumeration(
     return found
 
 
-def zone_transfer(domain: str, timeout: int = DNS_TIMEOUT) -> List[dict]:
+def zone_transfer(domain: str, timeout: int = DNS_TIMEOUT) -> list[dict]:
     """Attempt a DNS zone transfer (AXFR) against the domain's name servers.
 
     Args:
@@ -142,12 +142,12 @@ def zone_transfer(domain: str, timeout: int = DNS_TIMEOUT) -> List[dict]:
     """
     domain = validate_domain(domain)
     ns_records = _resolve_nameservers(domain, timeout=timeout)
-    results: List[dict] = []
+    results: list[dict] = []
 
     for ns in ns_records:
         try:
             zone = dns.zone.from_xfr(dns.query.xfr(ns, domain, lifetime=timeout))
-            rows = [str(rdata) for (name, _, rdata) in zone.iterate_rdatasets()]
+            rows = [str(rdata) for (_, rdata) in zone.iterate_rdatasets()]
             results.append({"server": ns, "records": rows})
         except (
             dns.query.BadResponse,
@@ -160,12 +160,11 @@ def zone_transfer(domain: str, timeout: int = DNS_TIMEOUT) -> List[dict]:
     return results
 
 
-def _load_wordlist(wordlist_path: Optional[str]) -> List[str]:
+def _load_wordlist(wordlist_path: str | None) -> list[str]:
     """Load the subdomain wordlist, returning a sane default if absent."""
-    import os
     from pathlib import Path
 
-    words: List[str] = []
+    words: list[str] = []
     if wordlist_path:
         path = Path(wordlist_path)
     else:
@@ -182,7 +181,7 @@ def _load_wordlist(wordlist_path: Optional[str]) -> List[str]:
     return words
 
 
-def _from_crtsh(domain: str, timeout: int, max_results: int) -> Set[str]:
+def _from_crtsh(domain: str, timeout: int, max_results: int) -> set[str]:
     """Query crt.sh certificate transparency log for subdomains.
 
     Retries once after a short backoff because crt.sh frequently returns
@@ -192,18 +191,18 @@ def _from_crtsh(domain: str, timeout: int, max_results: int) -> Set[str]:
     url = "https://crt.sh/"
     params = {"q": f"%25.{domain}", "output": "json"}
     headers = {"User-Agent": USER_AGENT}
-    found: Set[str] = set()
+    found: set[str] = set()
     for attempt in (1, 2):
         try:
-            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            resp = requests.get(
+                url, params=params, headers=headers, timeout=timeout, proxies=proxies()
+            )
             resp.raise_for_status()
             for entry in resp.json():
                 name = entry.get("name_value", "")
                 for raw in name.splitlines():
                     raw = raw.strip().lower()
-                    if raw and raw != domain and "*" not in raw:
-                        found.add(raw)
-                    elif raw == domain:
+                    if raw and raw != domain and "*" not in raw or raw == domain:
                         found.add(raw)
                 if len(found) >= max_results:
                     return found
@@ -216,14 +215,14 @@ def _from_crtsh(domain: str, timeout: int, max_results: int) -> Set[str]:
     return found
 
 
-def _from_hackertarget(domain: str, timeout: int) -> Set[str]:
+def _from_hackertarget(domain: str, timeout: int) -> set[str]:
     """Query the key-free HackerTarget hostsearch API for subdomains."""
     url = "https://api.hackertarget.com/hostsearch/"
     headers = {"User-Agent": USER_AGENT}
-    found: Set[str] = set()
+    found: set[str] = set()
     try:
         resp = requests.get(
-            url, params={"q": domain}, headers=headers, timeout=timeout
+            url, params={"q": domain}, headers=headers, timeout=timeout, proxies=proxies()
         )
         resp.raise_for_status()
         for line in resp.text.splitlines():
@@ -235,17 +234,18 @@ def _from_hackertarget(domain: str, timeout: int) -> Set[str]:
     return found
 
 
-def _from_virustotal(domain: str, api_key: str, timeout: int) -> Set[str]:
+def _from_virustotal(domain: str, api_key: str, timeout: int) -> set[str]:
     """Query the VirusTotal v2 subdomains endpoint (requires an API key)."""
-    url = f"https://www.virustotal.com/vtapi/v2/domain/report"
+    url = "https://www.virustotal.com/vtapi/v2/domain/report"
     headers = {"User-Agent": USER_AGENT}
-    found: Set[str] = set()
+    found: set[str] = set()
     try:
         resp = requests.get(
             url,
             params={"apikey": api_key, "domain": domain},
             headers=headers,
             timeout=timeout,
+            proxies=proxies(),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -256,13 +256,17 @@ def _from_virustotal(domain: str, api_key: str, timeout: int) -> Set[str]:
     return found
 
 
-def _from_securitytrails(domain: str, api_key: str, timeout: int) -> Set[str]:
+def _from_securitytrails(domain: str, api_key: str, timeout: int) -> set[str]:
     """Query the SecurityTrails list-subdomains endpoint (requires a key)."""
     url = f"https://api.securitytrails.com/v1/domain/{domain}/subdomains"
-    headers = {"User-Agent": USER_AGENT, "APIKEY": api_key, "Accept": "application/json"}
-    found: Set[str] = set()
+    headers = {
+        "User-Agent": USER_AGENT,
+        "APIKEY": api_key,
+        "Accept": "application/json",
+    }
+    found: set[str] = set()
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = requests.get(url, headers=headers, timeout=timeout, proxies=proxies())
         resp.raise_for_status()
         data = resp.json()
         for sub in data.get("subdomains", []) or []:
@@ -272,12 +276,12 @@ def _from_securitytrails(domain: str, api_key: str, timeout: int) -> Set[str]:
     return found
 
 
-def _resolve_nameservers(domain: str, timeout: int) -> List[str]:
+def _resolve_nameservers(domain: str, timeout: int) -> list[str]:
     """Resolve the NS records for *domain* to a list of server addresses."""
     resolver = dns.resolver.Resolver()
     resolver.lifetime = timeout
     resolver.timeout = timeout
-    servers: List[str] = []
+    servers: list[str] = []
     try:
         answers = resolver.resolve(domain, "NS")
         for rdata in answers:
@@ -296,5 +300,5 @@ def _resolve_nameservers(domain: str, timeout: int) -> List[str]:
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     d = "example.com"
     print("passive (crt.sh):", sorted(passive_enumeration(d))[:10])
-    print("NS:", _resolve_nameservers(d))
+    print("NS:", _resolve_nameservers(d, timeout=3))
     print("zone transfer:", zone_transfer(d))

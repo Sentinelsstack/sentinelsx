@@ -11,21 +11,21 @@ The returned logger is cached per process, so all modules share one chain.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 from .config import Vault
 from .crypto import generate_secret
 from .logger import AuditLogger
-from .utils import data_path
+from .utils import data_path, restrict_permissions
 
 #: Module-level cache so the whole process appends to one chained log.
-_logger: Optional[AuditLogger] = None
+_logger: AuditLogger | None = None
 
 
 def get_audit_logger(
-    vault: Optional[Vault] = None,
-    vault_password: Optional[str] = None,
+    vault: Vault | None = None,
+    vault_password: str | None = None,
     force_new: bool = False,
 ) -> AuditLogger:
     """Return a shared :class:`AuditLogger` (vault key preferred).
@@ -49,17 +49,60 @@ def get_audit_logger(
     return _logger
 
 
-def _resolve_hmac_key(
-    vault: Optional[Vault] = None,
-    vault_password: Optional[str] = None,
-) -> bytes:
-    """Return the audit HMAC key from the vault, or a local dev key.
+def rotate_key(vault_password: str | None = None) -> tuple[Path | None, Path]:
+    """Archive the current audit chain and start a new one with a fresh key.
 
-    The vault is used when it is already unlocked or when a master password is
-    supplied. If the vault does not hold ``audit_hmac_key`` yet, a fresh key is
-    generated and stored so all runs share the same signing key.
+    Use this after the signing key may have been exposed (e.g. it was
+    committed to a repository or copied to another machine).  The previous log
+    is kept next to the original with a timestamp suffix so it stays
+    available for forensics; it simply cannot be verified with the new key.
+
+    Returns:
+        ``(archived_log_path_or_None, new_key_file)``.
     """
-    use_vault: Optional[Vault] = vault
+    global _logger
+    log_path = data_path("logs", "audit.log")
+    archive: Path | None = None
+    if log_path.exists():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        archive = log_path.with_name(f"{log_path.name}.{stamp}.bak")
+        log_path.replace(archive)
+
+    key = generate_secret()
+    key_file = data_path("config", "audit_hmac.key")
+    _write_key_file(key_file, key)
+
+    # Mirror the new key into the vault so both sources stay in sync.
+    vault_file = data_path("config", "vault.enc")
+    if vault_file.exists():
+        vault = Vault(vault_file)
+        if vault_password and vault.unlock(vault_password):
+            vault.set("audit_hmac_key", key.hex())
+
+    _logger = None  # force a rebuild with the new key
+    return archive, key_file
+
+
+def _resolve_hmac_key(
+    vault: Vault | None = None,
+    vault_password: str | None = None,
+) -> bytes:
+    """Return the audit HMAC key, keeping the vault and the local file in sync.
+
+    The signing key must be *one* key for the whole chain - a vault key and a
+    file key that differ make the chain unverifiable from the point where the
+    source changed.  Resolution order:
+
+    1. the vault's ``audit_hmac_key`` when a vault is available;
+    2. otherwise the local ``config/audit_hmac.key``;
+    3. a fresh key (written to the file, and mirrored into the vault when one
+       is available).
+
+    When the vault does not hold a key yet, the existing file key is
+    *adopted* rather than replaced, so provisioning the vault never
+    invalidates the chain written so far.
+    """
+    use_vault: Vault | None = vault
     if use_vault is None and vault_password is not None:
         path = data_path("config", "vault.enc")
         if path.exists():
@@ -67,21 +110,40 @@ def _resolve_hmac_key(
             if candidate.unlock(vault_password):
                 use_vault = candidate
 
-    if use_vault is not None and not use_vault.locked:
-        key = use_vault.get("audit_hmac_key")
-        if key is None:
-            key = generate_secret().hex()
-            use_vault.set("audit_hmac_key", key)
-        return bytes.fromhex(str(key))
-
     key_file = data_path("config", "audit_hmac.key")
+    file_key: bytes | None = None
     if key_file.exists():
-        return bytes.fromhex(key_file.read_text(encoding="utf-8").strip())
+        try:
+            file_key = bytes.fromhex(key_file.read_text(encoding="utf-8").strip())
+        except ValueError:
+            file_key = None
+
+    if use_vault is not None and not use_vault.locked:
+        stored = use_vault.get("audit_hmac_key")
+        if stored is not None:
+            return bytes.fromhex(str(stored))
+        if file_key is not None:
+            # Adopt the key that already signed the existing chain.
+            use_vault.set("audit_hmac_key", file_key.hex())
+            return file_key
+        key = generate_secret()
+        use_vault.set("audit_hmac_key", key.hex())
+        _write_key_file(key_file, key)
+        return key
+
+    if file_key is not None:
+        return file_key
 
     key = generate_secret()
+    _write_key_file(key_file, key)
+    return key
+
+
+def _write_key_file(key_file: Path, key: bytes) -> None:
+    """Persist the local audit key with owner-only permissions."""
     key_file.parent.mkdir(parents=True, exist_ok=True)
     key_file.write_text(key.hex(), encoding="utf-8")
-    return key
+    restrict_permissions(key_file)
 
 
 def log_event(
@@ -89,8 +151,8 @@ def log_event(
     action: str,
     details: str = "",
     ip: str = "127.0.0.1",
-    vault: Optional[Vault] = None,
-    vault_password: Optional[str] = None,
+    vault: Vault | None = None,
+    vault_password: str | None = None,
 ) -> dict:
     """Log an event through the shared audit logger (best-effort)."""
     return get_audit_logger(vault=vault, vault_password=vault_password).log_event(

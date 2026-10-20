@@ -13,8 +13,10 @@ import ipaddress
 import os
 import re
 import sys
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Set, Union
+from urllib.parse import urlsplit
 
 #: A conservative hostname pattern (RFC 1123 labels).
 _DOMAIN_RE = re.compile(
@@ -49,20 +51,42 @@ def resource_path(*parts: str) -> Path:
     return base.joinpath(*parts)
 
 
+#: Environment variable that relocates the writable runtime directory
+#: (database, vault, signing keys, logs, reports).  The test-suite points it
+#: at a temporary directory so the developer's runtime state is never touched.
+RUNTIME_DIR_ENV = "SENTINELSX_DATA_DIR"
+
+
 def data_path(*parts: str) -> Path:
     """Resolve a writable runtime path (database, vault, logs, reports).
 
     When frozen, runtime state is stored next to the executable so it persists
     between runs (the ``sys._MEIPASS`` extraction dir is temporary). In a
     normal run it lives under the project root, matching ``PROJECT_ROOT``.
+    The ``SENTINELSX_DATA_DIR`` environment variable overrides the base
+    directory (used by the test-suite to isolate runtime state).
     """
-    if is_frozen():
+    override = os.environ.get(RUNTIME_DIR_ENV, "").strip()
+    if override:
+        base = Path(override).expanduser()
+    elif is_frozen():
         base = Path(sys.executable).resolve().parent
     else:
         base = Path(__file__).resolve().parent.parent
     path = base.joinpath(*parts)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def restrict_permissions(path: Path) -> None:
+    """Make *path* owner-read/write only (POSIX; a no-op on Windows).
+
+    Key material (JWT secret, audit HMAC key) must not be world-readable.
+    """
+    try:
+        os.chmod(path, 0o600)
+    except (OSError, NotImplementedError):  # pragma: no cover - platform specific
+        pass
 
 
 def is_ip(value: str) -> bool:
@@ -115,6 +139,72 @@ def validate_host(value: str) -> str:
     return validate_domain(host)
 
 
+@dataclass(frozen=True)
+class TargetSpec:
+    """A parsed scan target (see :func:`parse_target`)."""
+
+    host: str
+    scheme: str | None = None
+    port: int | None = None
+    from_url: bool = False
+
+
+def parse_target(value: str) -> TargetSpec:
+    """Parse a scan target given as IP, hostname, CIDR or full URL.
+
+    Accepts the shapes people actually type:
+
+    * ``10.0.0.5``, ``example.com``, ``10.0.0.0/24`` - returned unchanged;
+    * ``https://example.com/app`` - URL stripped to the bare host;
+    * ``http://example.com:8080`` - URL plus the explicit port carried
+      separately so callers can merge it into the port spec;
+    * ``example.com/`` - stray trailing path tolerated.
+
+    Raises:
+        ValueError: If the target is empty or the host part is invalid.
+    """
+    raw = str(value).strip()
+    if not raw:
+        raise ValueError("empty target")
+    if "://" in raw:
+        parts = urlsplit(raw)
+        if not parts.hostname:
+            raise ValueError(f"invalid URL target: {value!r}")
+        try:
+            port: int | None = parts.port
+        except ValueError as exc:
+            raise ValueError(f"invalid port in URL target {value!r}: {exc}") from exc
+        return TargetSpec(
+            host=parts.hostname,
+            scheme=parts.scheme.lower() or None,
+            port=port,
+            from_url=True,
+        )
+    try:
+        return TargetSpec(host=validate_host(raw))
+    except ValueError:
+        if "/" in raw:
+            # CIDR networks and stray paths both contain '/': CIDR wins.
+            from ipaddress import ip_network
+
+            try:
+                ip_network(raw, strict=False)
+            except ValueError:
+                host = raw.split("/", 1)[0]
+                return TargetSpec(host=validate_host(host))
+            return TargetSpec(host=raw)
+        raise
+
+
+def normalize_target(value: str) -> str:
+    """Return the bare host (IP / domain / CIDR) for any accepted target form.
+
+    Docs shorthand for ``parse_target(value).host`` - the port/scheme details
+    are only interesting to callers that want to merge URL ports.
+    """
+    return parse_target(value).host
+
+
 def validate_port(port: int) -> int:
     """Validate a TCP/UDP port number (1-65535).
 
@@ -127,7 +217,7 @@ def validate_port(port: int) -> int:
     return port
 
 
-def parse_port_spec(spec: Union[str, int, Iterable[int]]) -> Set[int]:
+def parse_port_spec(spec: str | int | Iterable[int]) -> set[int]:
     """Parse a port specification into a set of port numbers.
 
     Accepted forms:
@@ -141,11 +231,11 @@ def parse_port_spec(spec: Union[str, int, Iterable[int]]) -> Set[int]:
         ValueError: If the specification is malformed or a port is out of range.
     """
     if isinstance(spec, (int, str)):
-        parts: Iterable[str] = [spec] if isinstance(spec, int) else spec.split(",")
+        parts: Iterable[str] = [str(spec)] if isinstance(spec, int) else spec.split(",")
     else:
         parts = [str(p) for p in spec]
 
-    ports: Set[int] = set()
+    ports: set[int] = set()
     for raw in parts:
         raw = raw.strip()
         if not raw:
@@ -182,7 +272,7 @@ def sanitize_shell_arg(value: str) -> str:
     return value
 
 
-def secure_delete(path: Union[str, Path], passes: int = 3) -> None:
+def secure_delete(path: str | Path, passes: int = 3) -> None:
     """Securely overwrite and delete *path*.
 
     The file is overwritten *passes* times with random data (default 3) before

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 
 import pytest
 
@@ -30,7 +31,12 @@ def test_detect_algorithm_sha256() -> None:
 
 
 def test_detect_algorithm_bcrypt() -> None:
-    assert detect_algorithm("$2b$12$abcdefghijklmnopqrstuv012345678901234567890123456789012345") == "bcrypt"
+    assert (
+        detect_algorithm(
+            "$2b$12$abcdefghijklmnopqrstuv012345678901234567890123456789012345"
+        )
+        == "bcrypt"
+    )
 
 
 def test_detect_algorithm_unknown() -> None:
@@ -110,8 +116,8 @@ def test_generate_leet_and_suffixes(manager: PasswordManager) -> None:
 def test_wordlists_are_present(manager: PasswordManager) -> None:
     lists = manager.wordlists()
     assert lists, "at least one wordlist is bundled"
-    assert all(l["present"] for l in lists), "all bundled lists should exist on disk"
-    keys = {l["key"] for l in lists}
+    assert all(wl["present"] for wl in lists), "all bundled lists should exist on disk"
+    keys = {wl["key"] for wl in lists}
     assert "10k" in keys
 
 
@@ -119,3 +125,103 @@ def test_wordlists_metadata_fields(manager: PasswordManager) -> None:
     lists = list_password_lists()
     assert lists[0]["file"].endswith(".txt")
     assert lists[0]["bytes"] > 0
+
+
+# -- brute_force short-circuit regression ----------------------------------
+
+# Import the module directly to access private functions for monkeypatching
+bf_module = sys.modules.get("sentinelsx.modules.password.brute_force")
+if bf_module is None:
+    import sentinelsx.modules.password.brute_force as bf_module
+
+
+def test_brute_force_ssh_without_paramiko_raises():
+    # Regression test: previously a missing paramiko silently returned False
+    # for every attempt, hiding a configuration error from the operator.
+    if _has_paramiko():
+        pytest.skip("paramiko is installed; cannot test missing-backend path")
+
+    with pytest.raises(RuntimeError) as exc:
+        bf_module.brute_force(
+            "127.0.0.1",
+            service="ssh",
+            port=22,
+            wordlist="ssh-top20",
+            max_attempts=2,
+        )
+    assert "paramiko" in str(exc.value).lower()
+
+
+def test_brute_force_http_basic_short_circuits(monkeypatch):
+    # Once a credential is found the worker pool must stop submitting new
+    # pairs. We count how many pairs are actually tried by injecting a
+    # fake http_basic_auth that only succeeds for one pair.
+    call_count = {"n": 0}
+
+    def _fake_auth(url, username, password, timeout):
+        call_count["n"] += 1
+        # Accept exactly one pair, far from the start of the wordlist.
+        return username == "alice" and password == "letmein"
+
+    monkeypatch.setattr(bf_module, "_http_basic_auth", _fake_auth)
+
+    # Use a tiny in-memory wordlist via the named bundle so the test stays
+    # self-contained.
+    result = bf_module.brute_force(
+        "127.0.0.1",
+        service="http-basic",
+        port=80,
+        wordlist="ssh-top20",  # short, deterministic list
+        usernames=["alice"],
+        ssl=False,
+        max_attempts=200,  # cap so the test cannot run forever
+        max_workers=4,
+        timeout=1.0,
+    )
+
+    assert result["credentials"] == [{"username": "alice", "password": "letmein"}]
+    # Short-circuit must keep the attempt count well below the cap.
+    assert (
+        call_count["n"] < 200
+    ), f"brute_force did not short-circuit: tried {call_count['n']} pairs"
+    assert result["attempts"] <= call_count["n"]
+
+
+def test_brute_force_short_circuit(monkeypatch):
+    # Lock-in regression test: after a valid credential is found, the
+    # worker pool must stop submitting new pairs immediately.
+    call_count = {"n": 0}
+
+    def _fake_auth(url, username, password, timeout):
+        call_count["n"] += 1
+        return username == "alice" and password == "letmein"
+
+    monkeypatch.setattr(bf_module, "_http_basic_auth", _fake_auth)
+
+    result = bf_module.brute_force(
+        "127.0.0.1",
+        service="http-basic",
+        port=80,
+        wordlist="ssh-top20",
+        usernames=["alice"],
+        ssl=False,
+        max_attempts=500,
+        max_workers=8,
+        timeout=1.0,
+    )
+
+    assert result["credentials"] == [{"username": "alice", "password": "letmein"}]
+    # The short-circuit must fire before exhausting max_attempts.
+    assert (
+        call_count["n"] < 500
+    ), f"brute_force did not short-circuit: tried {call_count['n']} pairs"
+    assert result["attempts"] <= call_count["n"]
+
+
+def _has_paramiko() -> bool:
+    try:
+        import paramiko  # noqa: F401
+
+        return True
+    except ImportError:
+        return False

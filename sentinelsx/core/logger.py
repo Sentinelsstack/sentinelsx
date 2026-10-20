@@ -18,9 +18,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional, Tuple
 
 #: The genesis previous-hash value for the first entry in a log file.
 GENESIS = "0" * 64
@@ -30,7 +30,9 @@ def _canonical(entry: dict) -> str:
     """Deterministic, sorted serialisation of an entry (without its hmac)."""
     payload = dict(entry)
     payload.pop("hmac", None)
-    return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    )
 
 
 class AuditLogger:
@@ -48,6 +50,9 @@ class AuditLogger:
             raise ValueError("hmac_key must be non-empty bytes")
         self._key = hmac_key
         self._prev_hash = GENESIS
+        #: Serialises appends so concurrent writers cannot share a prev_hash
+        #: (which would make an untampered log look broken).
+        self._lock = threading.Lock()
         self._load_tail()
 
     # -- writing -----------------------------------------------------------
@@ -74,13 +79,14 @@ class AuditLogger:
             "details": str(details),
             "ip": str(ip),
         }
-        entry["prev_hash"] = self._prev_hash
-        entry["hmac"] = self._sign(entry)
+        with self._lock:
+            entry["prev_hash"] = self._prev_hash
+            entry["hmac"] = self._sign(entry)
 
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        self._prev_hash = entry["hmac"]
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            self._prev_hash = entry["hmac"]
         return entry
 
     def _sign(self, entry: dict) -> str:
@@ -89,7 +95,7 @@ class AuditLogger:
 
     # -- verification ------------------------------------------------------
 
-    def verify_chain(self) -> Tuple[bool, str]:
+    def verify_chain(self) -> tuple[bool, str]:
         """Verify the integrity of the whole log.
 
         Returns:

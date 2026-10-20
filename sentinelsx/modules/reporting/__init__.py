@@ -7,7 +7,7 @@ generators based on the requested format.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 from .html_report import generate_html
 from .json_export import export_json, to_json_string
@@ -35,7 +35,7 @@ class Reporter:
         self,
         format: str,
         data: Any,
-        output_path: Union[str, Path],
+        output_path: str | Path,
     ) -> str:
         """Write *data* as a report in the requested *format*.
 
@@ -66,4 +66,4 @@ class Reporter:
         return to_json_string(data)
 
 
-__all__ = ["Reporter", "FORMATS", "export_json", "generate_html", "generate_pdf"]
+__all__ = ["FORMATS", "Reporter", "export_json", "generate_html", "generate_pdf"]

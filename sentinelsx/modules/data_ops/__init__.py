@@ -7,8 +7,6 @@ operations (HMAC/AES/RSA) directly.
 
 from __future__ import annotations
 
-from typing import List, Union
-
 from .crypto_ops import (
     aes_decrypt_cbc,
     aes_decrypt_gcm,
@@ -44,8 +42,8 @@ class DataTransformer:
 
     def apply_recipe(
         self,
-        recipe: Union[Recipe, List[str], str],
-        input_data: Union[str, bytes],
+        recipe: Recipe | list[str] | str,
+        input_data: str | bytes,
     ) -> str:
         """Apply a recipe to *input_data* and return the text result.
 
@@ -59,35 +57,35 @@ class DataTransformer:
         r = recipe if isinstance(recipe, Recipe) else Recipe(recipe)
         return r.apply_text(input_data)
 
-    def make_recipe(self, operations: List[str], name: str = "") -> Recipe:
+    def make_recipe(self, operations: list[str], name: str = "") -> Recipe:
         """Create and return a named :class:`Recipe`."""
         return Recipe(operations, name=name)
 
-    def operations(self) -> List[dict]:
+    def operations(self) -> list[dict]:
         """List all recipe-usable operations."""
         return list_operations()
 
     # -- direct parameterised operations -----------------------------------
 
-    def hmac_sha256(self, key: Union[str, bytes], data: Union[str, bytes]) -> str:
+    def hmac_sha256(self, key: str | bytes, data: str | bytes) -> str:
         return hmac_sha256(key, data).decode("ascii")
 
-    def aes_gcm_encrypt(self, data: Union[str, bytes], key: Union[str, bytes]) -> str:
+    def aes_gcm_encrypt(self, data: str | bytes, key: str | bytes) -> str:
         return aes_encrypt_gcm(data, key)
 
-    def aes_gcm_decrypt(self, enc: Union[str, bytes], key: Union[str, bytes]) -> str:
+    def aes_gcm_decrypt(self, enc: str | bytes, key: str | bytes) -> str:
         return aes_decrypt_gcm(enc, key).decode("utf-8", "replace")
 
-    def aes_cbc_encrypt(self, data: Union[str, bytes], key: Union[str, bytes]) -> str:
+    def aes_cbc_encrypt(self, data: str | bytes, key: str | bytes) -> str:
         return aes_encrypt_cbc(data, key)
 
-    def aes_cbc_decrypt(self, enc: Union[str, bytes], key: Union[str, bytes]) -> str:
+    def aes_cbc_decrypt(self, enc: str | bytes, key: str | bytes) -> str:
         return aes_decrypt_cbc(enc, key).decode("utf-8", "replace")
 
-    def rsa_encrypt(self, data: Union[str, bytes], public_key: Union[str, bytes]) -> str:
+    def rsa_encrypt(self, data: str | bytes, public_key: str | bytes) -> str:
         return rsa_encrypt(data, public_key)
 
-    def rsa_decrypt(self, enc: Union[str, bytes], private_key: Union[str, bytes]) -> str:
+    def rsa_decrypt(self, enc: str | bytes, private_key: str | bytes) -> str:
         return rsa_decrypt(enc, private_key).decode("utf-8", "replace")
 
     def generate_aes_key(self) -> str:
@@ -102,10 +100,11 @@ class DataTransformer:
 
 
 __all__ = [
-    "DataTransformer",
-    "Recipe",
-    "list_operations",
-    "apply_operation",
     "OPERATIONS",
     "PARAMETERISED_OPERATIONS",
+    "DataTransformer",
+    "Recipe",
+    "apply_operation",
+    "derive_key_from_password",
+    "list_operations",
 ]

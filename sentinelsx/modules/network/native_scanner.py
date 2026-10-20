@@ -14,10 +14,10 @@ from __future__ import annotations
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, List, Optional
 
 from ...core.config import Config
 from ...core.utils import parse_port_spec, validate_host
+from .timing import get_timing
 
 #: Fallback timing values when no Config is available.
 _DEFAULT_CONNECT_TIMEOUT = 1.0
@@ -25,13 +25,33 @@ _DEFAULT_MAX_WORKERS = 100
 
 #: Common TCP ports mapped to service names (used when no banner is read).
 _SERVICE_HINTS = {
-    20: "ftp-data", 21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp",
-    53: "domain", 80: "http", 110: "pop3", 111: "rpcbind", 143: "imap",
-    443: "https", 445: "microsoft-ds", 465: "smtps", 587: "smtp",
-    993: "imaps", 995: "pop3s", 1433: "ms-sql-s", 1521: "oracle",
-    3306: "mysql", 3389: "ms-wbt-server", 5432: "postgresql",
-    5900: "vnc", 6379: "redis", 8080: "http-proxy", 8443: "https-alt",
-    9200: "elasticsearch", 27017: "mongod",
+    20: "ftp-data",
+    21: "ftp",
+    22: "ssh",
+    23: "telnet",
+    25: "smtp",
+    53: "domain",
+    80: "http",
+    110: "pop3",
+    111: "rpcbind",
+    143: "imap",
+    443: "https",
+    445: "microsoft-ds",
+    465: "smtps",
+    587: "smtp",
+    993: "imaps",
+    995: "pop3s",
+    1433: "ms-sql-s",
+    1521: "oracle",
+    3306: "mysql",
+    3389: "ms-wbt-server",
+    5432: "postgresql",
+    5900: "vnc",
+    6379: "redis",
+    8080: "http-proxy",
+    8443: "https-alt",
+    9200: "elasticsearch",
+    27017: "mongod",
 }
 
 #: HTTP probes used for banner/version detection on web ports.
@@ -42,26 +62,31 @@ def scan(
     target: str,
     ports: str = "1-1000",
     scan_type: str = "connect",
-    timeout: Optional[float] = None,
-    max_workers: Optional[int] = None,
+    timeout: float | None = None,
+    max_workers: int | None = None,
     version_detect: bool = False,
     os_fingerprint: bool = False,
-) -> Dict:
+    timing: int | None = None,
+) -> dict:
     """Run a scan against *target* and return the raw result dict.
 
     Args:
         target: IP address or hostname.
         ports: Port specification (``"1-1000"``, ``"22,80,443"``, ...).
         scan_type: One of ``connect``, ``syn``, ``ack``, ``udp``.
-        timeout: Per-probe timeout in seconds (falls back to config).
-        max_workers: Parallel probe workers (falls back to config).
+        timeout: Per-probe timeout in seconds (falls back to config,
+            overridden by *timing*).
+        max_workers: Parallel probe workers (falls back to config,
+            overridden by *timing*).
         version_detect: Grab banners on open TCP ports.
         os_fingerprint: Heuristic OS guess via SYN-ACK TTL/window.
+        timing: 0-5 template (see :mod:`.timing`); overrides
+            *timeout*/*max_workers* when given.
 
     Returns:
         A dict with ``target``, ``scan_type``, ``ports`` (list of
-        ``{"port", "state", "service", "banner"}``), optional ``os`` info and
-        timing metadata.
+        ``{"port", "state", "service", "banner"}``), optional ``os`` info,
+        ``timing`` label and session metadata.
 
     Raises:
         ValueError: If the target or port specification is invalid.
@@ -69,24 +94,35 @@ def scan(
     host = validate_host(target)
     port_set = parse_port_spec(ports)
     scan_type = _normalise_scan_type(scan_type)
+    profile = get_timing(timing)
 
     cfg = Config()
-    timeout = timeout if timeout is not None else float(
-        cfg.get("network.scan.connect_timeout", _DEFAULT_CONNECT_TIMEOUT)
+    timeout = (
+        timeout
+        if timeout is not None
+        else float(cfg.get("network.scan.connect_timeout", _DEFAULT_CONNECT_TIMEOUT))
     )
-    max_workers = max_workers if max_workers is not None else int(
-        cfg.get("network.scan.max_workers", _DEFAULT_MAX_WORKERS)
+    max_workers = (
+        max_workers
+        if max_workers is not None
+        else int(cfg.get("network.scan.max_workers", _DEFAULT_MAX_WORKERS))
     )
+    # Timing template (when requested) overrides config-driven values.
+    if timing is not None:
+        timeout = profile.timeout
+        max_workers = profile.max_workers
 
     started = time.time()
     if scan_type == "connect":
-        results = _tcp_connect_scan(host, port_set, timeout, max_workers)
+        results = _tcp_connect_scan(
+            host, port_set, timeout, max_workers, profile.probe_delay
+        )
     elif scan_type == "syn":
-        results = _tcp_flag_scan(host, port_set, "S", timeout)
+        results = _tcp_flag_scan(host, port_set, "S", timeout, profile.probe_delay)
     elif scan_type == "ack":
-        results = _tcp_flag_scan(host, port_set, "A", timeout)
+        results = _tcp_flag_scan(host, port_set, "A", timeout, profile.probe_delay)
     elif scan_type == "udp":
-        results = _udp_scan(host, port_set, timeout, max_workers)
+        results = _udp_scan(host, port_set, timeout, max_workers, profile.probe_delay)
     else:  # pragma: no cover - guarded by _normalise_scan_type
         raise ValueError(f"unsupported scan type: {scan_type}")
 
@@ -96,13 +132,14 @@ def scan(
                 port["banner"] = _grab_banner(host, port["port"], timeout)
         _infer_services(results)
 
-    raw: Dict = {
+    raw: dict = {
         "target": host,
         "scan_type": scan_type,
         "ports": results,
         "started_at": _iso_time(started),
         "finished_at": _iso_time(),
         "duration": round(time.time() - started, 3),
+        "timing": profile.name,
     }
     if os_fingerprint:
         raw["os"] = _fingerprint_os(host, timeout)
@@ -131,11 +168,14 @@ def _tcp_connect_scan(
     ports: set,
     timeout: float,
     max_workers: int,
-) -> List[Dict]:
+    probe_delay: float = 0.0,
+) -> list[dict]:
     """Full TCP handshake against each port (no privileges required)."""
-    results: List[Dict] = []
+    results: list[dict] = []
 
-    def _probe(port: int) -> Dict:
+    def _probe(port: int) -> dict:
+        if probe_delay:
+            time.sleep(probe_delay)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         state = "closed"
@@ -156,15 +196,19 @@ def _tcp_connect_scan(
     return results
 
 
-def _tcp_flag_scan(host: str, ports: set, flags: str, timeout: float) -> List[Dict]:
+def _tcp_flag_scan(
+    host: str, ports: set, flags: str, timeout: float, probe_delay: float = 0.0
+) -> list[dict]:
     """scapy-based single-flag scan (SYN or ACK).
 
     SYN: SA reply => open; RST => closed; no reply => filtered.
     ACK: RST reply => unfiltered; no reply => filtered.
     """
     scapy = _require_scapy()
-    results: List[Dict] = []
+    results: list[dict] = []
     for port in sorted(ports):
+        if probe_delay:
+            time.sleep(probe_delay)
         try:
             reply = scapy.sr1(
                 scapy.IP(dst=host) / scapy.TCP(dport=port, flags=flags),
@@ -200,12 +244,16 @@ def _tcp_flag_scan(host: str, ports: set, flags: str, timeout: float) -> List[Di
     return results
 
 
-def _udp_scan(host: str, ports: set, timeout: float, max_workers: int) -> List[Dict]:
+def _udp_scan(
+    host: str, ports: set, timeout: float, max_workers: int, probe_delay: float = 0.0
+) -> list[dict]:
     """UDP scan: ICMP port-unreachable => closed; otherwise open|filtered."""
     scapy = _require_scapy()
-    results: List[Dict] = []
+    results: list[dict] = []
 
-    def _probe(port: int) -> Dict:
+    def _probe(port: int) -> dict:
+        if probe_delay:
+            time.sleep(probe_delay)
         try:
             reply = scapy.sr1(
                 scapy.IP(dst=host) / scapy.UDP(dport=port),
@@ -234,7 +282,7 @@ def _udp_scan(host: str, ports: set, timeout: float, max_workers: int) -> List[D
     return results
 
 
-def _port_entry(port: int, state: str) -> Dict:
+def _port_entry(port: int, state: str) -> dict:
     return {
         "port": port,
         "state": state,
@@ -244,36 +292,53 @@ def _port_entry(port: int, state: str) -> Dict:
 
 
 def _grab_banner(host: str, port: int, timeout: float) -> str:
-    """Connect and read a short banner, using an HTTP probe on web ports."""
+    """Connect; read a server-first banner, then try an HTTP probe on web ports.
+
+    Many protocols (SSH/FTP/SMTP/MySQL/VNC) push a banner immediately on
+    connect, so we always read first - sending data to a service that has
+    already half-closed the connection raises ConnectionReset on Windows.
+    """
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
-            if port in (80, 443, 8080, 8443, 8000):
-                sock.sendall(_HTTP_PROBE % host.encode("ascii", "ignore"))
-            else:
-                sock.sendall(b"\r\n")
-            sock.settimeout(timeout)
-            data = sock.recv(4096)
+            read_timeout = min(timeout, 1.5)
+            sock.settimeout(read_timeout)
+            data = b""
+            try:
+                data = sock.recv(4096)
+            except (TimeoutError, OSError):
+                data = b""
+            if not data and port in (80, 443, 8080, 8443, 8000):
+                try:
+                    sock.sendall(_HTTP_PROBE % host.encode("ascii", "ignore"))
+                    data = sock.recv(4096)
+                except (TimeoutError, OSError):
+                    data = b""
             return data.decode("utf-8", "ignore").strip()[:512]
-    except (OSError, socket.timeout):
+    except (TimeoutError, OSError):
         return ""
 
 
-def _infer_services(results: List[Dict]) -> None:
+def _infer_services(results: list[dict]) -> None:
     """Fill the ``service`` field from the banner when it was empty."""
     for entry in results:
         banner = entry["banner"].lower()
         if not entry["service"] and banner:
             for key, service in (
-                ("ssh-2.0", "ssh"), ("220", "ftp"), ("220 ", "smtp"),
-                ("+ok", "pop3"), ("* ok", "imap"), ("http/", "http"),
-                ("server:", "http"), ("220-", "smtp"),
+                ("ssh-2.0", "ssh"),
+                ("220", "ftp"),
+                ("220 ", "smtp"),
+                ("+ok", "pop3"),
+                ("* ok", "imap"),
+                ("http/", "http"),
+                ("server:", "http"),
+                ("220-", "smtp"),
             ):
                 if key in banner:
                     entry["service"] = service
                     break
 
 
-def _fingerprint_os(host: str, timeout: float) -> Optional[Dict]:
+def _fingerprint_os(host: str, timeout: float) -> dict | None:
     """Heuristic OS guess from a SYN-ACK's TTL and TCP window size."""
     scapy = _require_scapy()
     try:
@@ -331,10 +396,14 @@ def _require_scapy():
         ) from exc
 
 
-def _iso_time(epoch: Optional[float] = None) -> str:
+def _iso_time(epoch: float | None = None) -> str:
     from datetime import datetime, timezone
 
-    dt = datetime.fromtimestamp(epoch, timezone.utc) if epoch else datetime.now(timezone.utc)
+    dt = (
+        datetime.fromtimestamp(epoch, timezone.utc)
+        if epoch
+        else datetime.now(timezone.utc)
+    )
     return dt.isoformat()
 
 

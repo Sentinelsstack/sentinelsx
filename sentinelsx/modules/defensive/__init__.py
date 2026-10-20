@@ -9,9 +9,15 @@ The :class:`DefensiveManager` combines vulnerability assessment
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Sequence, Union
+from collections.abc import Sequence
+from typing import Any
 
-from .hardening import check_open_ports, check_password_policy, check_ssh_password_auth, run_checks
+from .hardening import (
+    check_open_ports,
+    check_password_policy,
+    check_ssh_password_auth,
+    run_checks,
+)
 from .incident_response import (
     PHASE_GUIDANCE,
     PHASES,
@@ -39,31 +45,29 @@ class DefensiveManager:
 
     # -- vulnerability assessment ------------------------------------------
 
-    def assess(self, scan_result: Union[str, dict, Any]) -> Dict[str, Any]:
+    def assess(self, scan_result: str | dict | Any) -> dict[str, Any]:
         """Assess a scan result and return severity-sorted findings."""
         return assess(scan_result)
 
     # -- threat detection --------------------------------------------------
 
-    def analyze_log(
-        self, entries: Sequence[Union[dict, str]]
-    ) -> Dict[str, Any]:
+    def analyze_log(self, entries: Sequence[dict | str]) -> dict[str, Any]:
         """Review log entries for intrusion indicators."""
         return analyze_log(entries)
 
-    def detect_web_attacks(self, data: Union[str, bytes]) -> List[Dict[str, Any]]:
+    def detect_web_attacks(self, data: str | bytes) -> list[dict[str, Any]]:
         """Flag web-attack patterns (SQLi, XSS, command injection, traversal)."""
         return detect_web_attacks(data)
 
-    def is_sqli(self, data: Union[str, bytes]) -> bool:
+    def is_sqli(self, data: str | bytes) -> bool:
         return detect_sqli(data)
 
-    def is_xss(self, data: Union[str, bytes]) -> bool:
+    def is_xss(self, data: str | bytes) -> bool:
         return detect_xss(data)
 
     # -- hardening ---------------------------------------------------------
 
-    def harden(self, scan_result: Any = None) -> Dict[str, Any]:
+    def harden(self, scan_result: Any = None) -> dict[str, Any]:
         """Run all hardening checks (optionally reviewing a scan result)."""
         return run_checks(scan_result)
 
@@ -85,7 +89,7 @@ class DefensiveManager:
     def close_incident(self, incident_id: int) -> Incident:
         return self.incidents.close_incident(incident_id)
 
-    def list_incidents(self) -> List[Dict[str, Any]]:
+    def list_incidents(self) -> list[dict[str, Any]]:
         return self.incidents.list_incidents()
 
     def phase_guidance(self, phase: str) -> list:
@@ -93,13 +97,16 @@ class DefensiveManager:
 
 
 __all__ = [
-    "DefensiveManager",
-    "assess",
-    "analyze_log",
-    "detect_web_attacks",
-    "run_checks",
-    "IncidentManager",
-    "Incident",
     "PHASES",
     "PHASE_GUIDANCE",
+    "DefensiveManager",
+    "Incident",
+    "IncidentManager",
+    "analyze_log",
+    "assess",
+    "check_open_ports",
+    "check_password_policy",
+    "check_ssh_password_auth",
+    "detect_web_attacks",
+    "run_checks",
 ]

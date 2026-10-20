@@ -8,7 +8,7 @@ audits.
 
 from __future__ import annotations
 
-from typing import Iterator, List
+from collections.abc import Iterator
 
 from .wordlists import _LEET_MAP, _SUFFIXES
 
@@ -37,12 +37,12 @@ def generate(
         suffixes: Append common suffixes (!, 123, etc.).
         leet: Substitute letters with digits (a->4, e->3, ...).
     """
-    seen: set = set()
+    seen: set[str] = set()
     base = base.strip()
     if not base:
         return
 
-    def emit(word: str) -> None:
+    def emit(word: str) -> Iterator[str]:
         if word and word not in seen:
             seen.add(word)
             yield word
@@ -72,14 +72,14 @@ def generate_list(
     years: bool = True,
     suffixes: bool = True,
     leet: bool = True,
-) -> List[str]:
+) -> list[str]:
     """Return the full mutation set for *base* as a list."""
     return list(generate(base, years=years, suffixes=suffixes, leet=leet))
 
 
 def dump_to_file(
     output: str,
-    bases: List[str],
+    bases: list[str],
     years: bool = True,
     suffixes: bool = True,
     leet: bool = True,

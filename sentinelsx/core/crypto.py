@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import base64
 import os
-from typing import Optional, Union
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -69,7 +68,9 @@ def generate_secret(size: int = KEY_SIZE) -> bytes:
     return os.urandom(size)
 
 
-def derive_key(password: str, salt: bytes, iterations: int = PBKDF2_ITERATIONS) -> bytes:
+def derive_key(
+    password: str, salt: bytes, iterations: int = PBKDF2_ITERATIONS
+) -> bytes:
     """Derive a 32-byte AES-256 key from *password* using PBKDF2-HMAC-SHA256.
 
     Args:
@@ -114,7 +115,7 @@ def encrypt(plaintext: bytes, key: bytes) -> str:
     return base64.b64encode(nonce + ciphertext).decode("ascii")
 
 
-def decrypt(enc_data: Union[str, bytes], key: bytes) -> bytes:
+def decrypt(enc_data: str | bytes, key: bytes) -> bytes:
     """Decrypt and authenticate data previously produced by :func:`encrypt`.
 
     Args:
@@ -143,7 +144,7 @@ def encrypt_text(plaintext: str, key: bytes) -> str:
     return encrypt(plaintext.encode("utf-8"), key)
 
 
-def decrypt_text(enc_data: Union[str, bytes], key: bytes) -> str:
+def decrypt_text(enc_data: str | bytes, key: bytes) -> str:
     """Convenience wrapper: decrypt and return the result as UTF-8 ``str``."""
     return decrypt(enc_data, key).decode("utf-8")
 

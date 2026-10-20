@@ -5,4 +5,6 @@ Exposes the security framework through subcommands: ``recon``, ``scan``,
 to the corresponding module. Output is rendered with ``rich``.
 """
 
-__version__ = "0.1.0"
+from .. import __version__  # noqa: F401 - single source of truth
+
+__all__ = ["__version__"]

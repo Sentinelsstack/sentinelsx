@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
-from typing import Dict, Iterator, Optional
+from collections.abc import Callable, Iterator
+from typing import Any
 
 from ...core.audit import log_event
 from .wordlists import iter_wordlist, mutate
 
 #: Digest name -> normalisation callable (lowercased, colon-stripped hex).
-_ALGORITHMS: Dict[str, object] = {
+_ALGORITHMS: dict[str, Callable[..., hashlib._Hash]] = {
     "md5": hashlib.md5,
     "sha1": hashlib.sha1,
     "sha224": hashlib.sha224,
@@ -55,7 +56,7 @@ def _hex_digest(algorithm: str, candidate: bytes) -> str:
 
 
 def _load_candidates(
-    wordlist: Optional[str] = None,
+    wordlist: str | None = None,
     mutations: bool = False,
 ) -> Iterator[str]:
     for word in iter_wordlist(wordlist):
@@ -89,12 +90,12 @@ def _match_hash(algorithm: str, target_hash: str, candidate: str) -> bool:
 
 def crack_hash(
     target_hash: str,
-    algorithm: Optional[str] = None,
-    wordlist: Optional[str] = None,
+    algorithm: str | None = None,
+    wordlist: str | None = None,
     mutations: bool = False,
-    max_attempts: Optional[int] = None,
+    max_attempts: int | None = None,
     user: str = "operator",
-) -> Dict[str, object]:
+) -> dict[str, Any]:
     """Attempt to recover *target_hash* from a wordlist.
 
     Args:
@@ -121,7 +122,7 @@ def crack_hash(
         )
 
     log_event(user, "password.crack", f"algorithm={algorithm}")
-    cracked: Dict[str, str] = {}
+    cracked: dict[str, str] = {}
     attempts = 0
     for candidate in _load_candidates(wordlist, mutations):
         if max_attempts is not None and attempts >= max_attempts:
@@ -145,12 +146,12 @@ def crack_hash(
 
 def crack_hashes(
     hashes: list,
-    algorithm: Optional[str] = None,
-    wordlist: Optional[str] = None,
+    algorithm: str | None = None,
+    wordlist: str | None = None,
     mutations: bool = False,
-    max_attempts: Optional[int] = None,
+    max_attempts: int | None = None,
     user: str = "operator",
-) -> Dict[str, object]:
+) -> dict[str, Any]:
     """Crack a batch of hashes in one pass over the wordlist.
 
     Args:
@@ -164,8 +165,8 @@ def crack_hashes(
     Returns:
         ``{"found": [...], "cracked": [...], "attempts": int}``.
     """
-    algo_by_hash: "OrderedDict[str, str]" = OrderedDict()
-    for h in (hashes or []):
+    algo_by_hash: OrderedDict[str, str] = OrderedDict()
+    for h in hashes or []:
         h = str(h).strip()
         if not h:
             continue
@@ -178,7 +179,7 @@ def crack_hashes(
         raise ValueError("no crackable hashes supplied (unsupported algorithm)")
 
     log_event(user, "password.crack_batch", f"hashes={len(algo_by_hash)}")
-    cracked: Dict[str, str] = {}
+    cracked: dict[str, str] = {}
     attempts = 0
     for candidate in _load_candidates(wordlist, mutations):
         if max_attempts is not None and attempts >= max_attempts:
@@ -202,7 +203,9 @@ def crack_hashes(
     }
 
 
-def verify_candidate(target_hash: str, candidate: str, algorithm: Optional[str] = None) -> bool:
+def verify_candidate(
+    target_hash: str, candidate: str, algorithm: str | None = None
+) -> bool:
     """Return ``True`` if *candidate* hashes to *target_hash*."""
     algorithm = algorithm or detect_algorithm(target_hash)
     return _match_hash(algorithm, target_hash, candidate)

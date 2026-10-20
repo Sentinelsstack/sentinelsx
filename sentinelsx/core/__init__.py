@@ -8,4 +8,6 @@ Each submodule is self-contained and importable independently so it can be unit
 tested in isolation (see the :mod:`sentinelsx.tests` package).
 """
 
-__version__ = "0.1.0"
+from .. import __version__  # noqa: F401 - single source of truth
+
+__all__ = ["__version__"]

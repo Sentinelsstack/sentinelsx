@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass
@@ -28,11 +28,11 @@ class Host:
     """A scanned host with its open ports and OS guess."""
 
     address: str
-    ports: List[Port] = field(default_factory=list)
-    os_guess: Optional[str] = None
+    ports: list[Port] = field(default_factory=list)
+    os_guess: str | None = None
     os_confidence: float = 0.0
 
-    def open_ports(self) -> List[Port]:
+    def open_ports(self) -> list[Port]:
         """Return only the ports in an open/unfiltered state."""
         return [p for p in self.ports if p.state in ("open", "unfiltered")]
 
@@ -43,8 +43,8 @@ class ScanResult:
 
     target: str
     scan_type: str
-    hosts: List[Host] = field(default_factory=list)
-    raw: Dict[str, Any] = field(default_factory=dict)
+    hosts: list[Host] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         """Return a JSON-serialisable representation."""
@@ -71,7 +71,7 @@ class ScanResult:
         }
 
 
-def parse(raw: Dict[str, Any]) -> ScanResult:
+def parse(raw: dict[str, Any]) -> ScanResult:
     """Convert a raw scan dict into a :class:`ScanResult`.
 
     Args:

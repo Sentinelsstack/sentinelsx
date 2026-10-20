@@ -9,8 +9,7 @@ assessment framework; please keep responsible use in mind.
 git clone <your-fork>
 cd SentinelsX
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-pip install -r requirements-dev.txt                # if present
+pip install -e ".[dev]"
 python -m pytest sentinelsx/tests/ -v
 ```
 

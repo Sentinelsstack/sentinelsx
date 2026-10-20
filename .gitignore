@@ -18,10 +18,13 @@ env/
 # --- Runtime / local environment (never commit) ---
 # Generated database, encrypted vault, signing keys, audit logs, reports.
 *.db
-config/vault.enc
-config/audit_hmac.key
+**/config/vault.enc
+**/config/audit_hmac.key
+**/config/jwt.key
+**/config/*.key
 logs/
 reports/
+data/payloads/
 
 # --- OS / editor ---
 .DS_Store

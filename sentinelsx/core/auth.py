@@ -16,7 +16,9 @@ from __future__ import annotations
 import contextvars
 import datetime
 import functools
-from typing import Any, Callable, Optional
+import hashlib
+from collections.abc import Callable
+from typing import Any
 
 import bcrypt
 import jwt
@@ -37,12 +39,12 @@ current_user: contextvars.ContextVar = contextvars.ContextVar(
 )
 
 
-def set_current_user(user: Optional[User]) -> None:
+def set_current_user(user: User | None) -> None:
     """Set the authenticated user for the current context (or clear it)."""
     current_user.set(user)
 
 
-def get_current_user() -> Optional[User]:
+def get_current_user() -> User | None:
     """Return the authenticated user for the current context."""
     return current_user.get()
 
@@ -55,7 +57,9 @@ def validate_role(role: str) -> str:
     """
     role = (role or "").strip().lower()
     if role not in VALID_ROLES:
-        raise ValueError(f"invalid role '{role}' (choose from {', '.join(VALID_ROLES)})")
+        raise ValueError(
+            f"invalid role '{role}' (choose from {', '.join(VALID_ROLES)})"
+        )
     return role
 
 
@@ -129,7 +133,7 @@ def create_user(
             s.close()
 
 
-def authenticate(username: str, password: str, session: Any = None) -> Optional[User]:
+def authenticate(username: str, password: str, session: Any = None) -> User | None:
     """Authenticate *username*/*password* and return the :class:`User`.
 
     Returns ``None`` if the credentials are wrong or the user is inactive.
@@ -221,9 +225,7 @@ def require_role(required_role: str) -> Callable:
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             user = current_user.get()
             if user is None:
-                raise PermissionError(
-                    "no authenticated user in context: log in first"
-                )
+                raise PermissionError("no authenticated user in context: log in first")
             if ROLE_LEVEL.get(user.role, 0) < required_level:
                 raise PermissionError(
                     f"role '{user.role}' lacks permission for '{required_role}' action"
@@ -238,11 +240,19 @@ def require_role(required_role: str) -> Callable:
 def record_session(
     user_id: int, token: str, expires_at: datetime.datetime, session: Any = None
 ) -> Session:
-    """Persist an issued token so it can be revoked/audited."""
+    """Persist an issued token so it can be revoked/audited.
+
+    Only a SHA-256 digest of *token* is stored, so a database leak does not
+    expose live credentials.
+    """
     owns_session = session is None
     s = session or get_session()
     try:
-        entry = Session(user_id=user_id, token=token, expires_at=expires_at)
+        entry = Session(
+            user_id=user_id,
+            token=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            expires_at=expires_at,
+        )
         s.add(entry)
         s.commit()
         return entry

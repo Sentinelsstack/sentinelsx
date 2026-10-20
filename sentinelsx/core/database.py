@@ -12,9 +12,9 @@ functions where possible to avoid import-time coupling.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -26,32 +26,44 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    inspect,
 )
-from sqlalchemy.orm import declarative_base, relationship, sessionmaker
+from sqlalchemy import (
+    text as sqlalchemy_text,
+)
+from sqlalchemy.orm import DeclarativeBase, relationship, sessionmaker
 
-from .utils import now_utc_iso, resource_path
+from .utils import data_path, now_utc_iso
+
 
 #: SQLAlchemy declarative base for all SentinelsX models.
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
+
 
 #: Engine bound lazily by :func:`init_db`; module-level singleton for the CLI.
 _engine = None
-SessionLocal: Optional[sessionmaker] = None
+SessionLocal: sessionmaker | None = None
 
 
 def _default_db_path() -> str:
-    """Return the default SQLite database file path (``data/sentinelsx.db``)."""
-    root = resource_path()
-    db_dir = root / "data"
-    db_dir.mkdir(parents=True, exist_ok=True)
-    return f"sqlite:///{(db_dir / 'sentinelsx.db').as_posix()}"
+    """Return the default SQLite database file path (``data/sentinelsx.db``).
+
+    The database lives in the *writable* runtime directory (next to the
+    executable for a frozen build, otherwise the project root) so it survives
+    restarts and can be redirected with ``SENTINELSX_DATA_DIR``.
+    """
+    db_path = data_path("data", "sentinelsx.db")
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{db_path.as_posix()}"
 
 
-def init_db(database_url: Optional[str] = None) -> None:
+def init_db(database_url: str | None = None) -> None:
     """Create the engine, the tables (if missing) and a session factory.
 
     Safe to call multiple times. Uses ``data/sentinelsx.db`` unless *database_url*
-    is provided (e.g. for tests using an in-memory database).
+    is provided (e.g. for tests using an in-memory database). Existing databases
+    are upgraded in-place by running any pending schema migrations.
 
     Args:
         database_url: Optional SQLAlchemy database URL.
@@ -60,7 +72,104 @@ def init_db(database_url: Optional[str] = None) -> None:
     url = database_url or _default_db_path()
     _engine = create_engine(url, future=True)
     Base.metadata.create_all(_engine)
+    _apply_migrations(_engine)
     SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+#: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
+SCHEMA_VERSION = 3
+
+#: Migrations keyed by the schema version they upgrade *from*. Each callable
+#: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
+_MIGRATIONS: dict[int, Any] = {}
+
+
+class SchemaVersion(Base):
+    """Single-row table recording the applied schema version."""
+
+    __tablename__ = "schema_version"
+
+    id = Column(Integer, primary_key=True, default=1)
+    version = Column(Integer, nullable=False)
+    applied_at = Column(DateTime, nullable=False, default=_utcnow)
+
+
+def _migration_v1_v2(conn: Any) -> None:
+    """v1 -> v2: hash plaintext session tokens at rest (SHA-256)."""
+    import hashlib
+
+    rows = conn.execute(sqlalchemy_text("SELECT id, token FROM sessions")).fetchall()
+    for row_id, token in rows:
+        if token and not re.fullmatch(r"[0-9a-f]{64}", str(token)):
+            digest = hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+            conn.execute(
+                sqlalchemy_text("UPDATE sessions SET token = :t WHERE id = :i"),
+                {"t": digest, "i": row_id},
+            )
+
+
+_MIGRATIONS[1] = _migration_v1_v2
+
+
+def _migration_v2_v3(conn: Any) -> None:
+    """v2 -> v3: findings.run_id (the persisted scan run that produced it)."""
+    from sqlalchemy import inspect as _sql_inspect
+
+    inspector = _sql_inspect(conn)
+    if not inspector.has_table("findings"):
+        return  # fresh table created by create_all already has the column
+    columns = {c["name"] for c in inspector.get_columns("findings")}
+    if "run_id" not in columns:
+        conn.execute(
+            sqlalchemy_text("ALTER TABLE findings ADD COLUMN run_id INTEGER")
+        )
+
+
+_MIGRATIONS[2] = _migration_v2_v3
+
+
+def _apply_migrations(engine: Any) -> None:
+    """Bring an existing database up to :data:`SCHEMA_VERSION`.
+
+    Fresh databases are stamped with the current version directly; databases
+    created before version tracking have their version inferred from which
+    tables exist.
+    """
+    inspector = inspect(engine)
+    if not inspector.has_table("schema_version"):
+        return  # fresh database - create_all already produced the final schema
+    with engine.begin() as conn:
+        row = conn.execute(
+            sqlalchemy_text("SELECT version FROM schema_version WHERE id = 1")
+        ).first()
+        if row is None:
+            stored = 1 if inspector.has_table("sessions") else SCHEMA_VERSION
+            conn.execute(
+                sqlalchemy_text(
+                    "INSERT INTO schema_version (id, version, applied_at) "
+                    "VALUES (1, :v, :t)"
+                ),
+                {"v": stored, "t": _utcnow()},
+            )
+        else:
+            stored = int(row[0])
+        while stored < SCHEMA_VERSION:
+            migration = _MIGRATIONS.get(stored)
+            if migration is None:
+                raise RuntimeError(
+                    f"no migration from schema version {stored} "
+                    f"(current target {SCHEMA_VERSION})"
+                )
+            migration(conn)
+            stored += 1
+            conn.execute(
+                sqlalchemy_text("UPDATE schema_version SET version = :v WHERE id = 1"),
+                {"v": stored},
+            )
 
 
 def get_session() -> Any:
@@ -89,10 +198,6 @@ def dispose_engine() -> None:
     SessionLocal = None
 
 
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 class User(Base):
     """A SentinelsX user account."""
 
@@ -105,7 +210,9 @@ class User(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow)
 
-    sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
+    sessions = relationship(
+        "Session", back_populates="user", cascade="all, delete-orphan"
+    )
     audit_logs = relationship("AuditLog", back_populates="user")
     targets = relationship("Target", back_populates="creator")
 
@@ -222,9 +329,98 @@ class DefensiveAction(Base):
     created_at = Column(DateTime, nullable=False, default=_utcnow)
 
 
+class FindingRecord(Base):
+    """A canonical, cross-module security finding (``core.findings.Finding``).
+
+    Every analysis module (scan, webapp, defensive, recon, password) maps its
+    own result dialect into the shared :class:`Finding` shape; rows here feed
+    the ``sentinelsx findings`` CLI, report generation and (later) diffing.
+    Duplicates across runs are intentional: repeated fingerprints are what a
+    baseline diff will compare.
+    """
+
+    __tablename__ = "findings"
+
+    id = Column(String(36), primary_key=True)  # finding UUID (not the row PK)
+    module = Column(String(32), nullable=False, index=True)
+    category = Column(String(32), nullable=False, index=True)
+    title = Column(String(256), nullable=False)
+    severity = Column(String(16), nullable=False, default="info", index=True)
+    cvss = Column(Float, nullable=True)
+    target = Column(String(255), nullable=False, default="", index=True)
+    port = Column(Integer, nullable=True)
+    evidence = Column(Text, nullable=False, default="")
+    remediation = Column(Text, nullable=False, default="")
+    discovered_at = Column(DateTime, nullable=False, default=_utcnow, index=True)
+    fingerprint = Column(String(64), nullable=False, index=True)
+    raw = Column(Text, nullable=False, default="")  # JSON of module-specific data
+    run_id = Column(Integer, nullable=True, index=True)  # scans.id for scan findings
+
+    @classmethod
+    def from_finding(
+        cls, finding: Any, run_id: int | None = None
+    ) -> "FindingRecord":
+        """Build a row from a :class:`~sentinelsx.core.findings.Finding`.
+
+        Duck-typed (no import of the Finding class) to avoid an import cycle
+        *and* so modules can pass plain mapping-dicts with the same keys.
+        """
+        from datetime import datetime
+
+        discovered = finding.discovered_at
+        if isinstance(discovered, str):
+            try:
+                discovered = datetime.fromisoformat(discovered)
+            except ValueError:  # pragma: no cover - defensive
+                discovered = _utcnow()
+        raw = finding.raw
+        if raw and not isinstance(raw, str):
+            raw = _encode_json(raw)
+        return cls(
+            id=finding.id,
+            module=finding.module,
+            category=finding.category,
+            title=finding.title,
+            severity=finding.severity,
+            cvss=finding.cvss,
+            target=finding.target,
+            port=finding.port,
+            evidence=finding.evidence,
+            remediation=finding.remediation,
+            discovered_at=discovered,
+            fingerprint=finding.fingerprint,
+            raw=raw or "",
+            run_id=run_id,
+        )
+
+
+def _encode_json(value: Any) -> str:
+    import json
+
+    return json.dumps(value, default=str)
+
+
 def create_all() -> None:
     """Create all tables on the current engine (alias for readability)."""
     init_db()
+
+
+def latest_run_id(target: str) -> int | None:
+    """Return the most recent scans.id for *target* (by host), or None."""
+    if SessionLocal is None:
+        return None
+    session = get_session()
+    try:
+        row = (
+            session.query(Scan.id)
+            .join(Target, Scan.target_id == Target.id)
+            .filter(Target.host == target)
+            .order_by(Scan.id.desc())
+            .first()
+        )
+        return None if row is None else int(row[0])
+    finally:
+        session.close()
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke test

@@ -8,49 +8,69 @@ from __future__ import annotations
 
 from ...core.auth import create_user, validate_role
 from ...core.config import Vault
-from ...core.database import init_db, get_session
+from ...core.database import init_db
 from ...core.utils import data_path
 from .._console import console, error, success
 
 
 def add_parser(subparsers) -> None:
     """Register the ``admin`` subcommand."""
-    parser = subparsers.add_parser(
-        "admin", help="user management and vault setup"
-    )
+    parser = subparsers.add_parser("admin", help="user management and vault setup")
     action = parser.add_subparsers(dest="action", required=True, metavar="ACTION")
 
     create = action.add_parser("create-user", help="create a user account")
     create.add_argument("--username", required=True)
     create.add_argument("--password", required=True, help="plaintext password")
-    create.add_argument("--role", default="viewer",
-                        choices=["admin", "operator", "viewer"])
+    create.add_argument(
+        "--role", default="viewer", choices=["admin", "operator", "viewer"]
+    )
     create.set_defaults(func=create_user_cmd)
 
     vault = action.add_parser("init-vault", help="create the encrypted secrets vault")
     vault.add_argument("--master-password", required=True)
-    vault.add_argument("--secret", action="append", default=[], metavar="KEY=VALUE",
-                       help="initial secret (repeatable)")
+    vault.add_argument(
+        "--secret",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="initial secret (repeatable)",
+    )
     vault.set_defaults(func=init_vault_cmd)
 
-    unlock = action.add_parser("unlock-vault", help="unlock the vault with the master password")
+    unlock = action.add_parser(
+        "unlock-vault", help="unlock the vault with the master password"
+    )
     unlock.add_argument("--master-password", required=True)
     unlock.set_defaults(func=unlock_vault_cmd)
 
-    keygen = action.add_parser("generate-keys",
-                               help="generate JWT/audit secrets into the vault")
+    keygen = action.add_parser(
+        "generate-keys", help="generate JWT/audit secrets into the vault"
+    )
     keygen.add_argument("--master-password", required=True)
     keygen.set_defaults(func=generate_keys_cmd)
 
+    rotate = action.add_parser(
+        "rotate-audit-key",
+        help="archive the audit chain and start a new one with a fresh key",
+    )
+    rotate.add_argument(
+        "--master-password",
+        default=None,
+        help="master password (to mirror the new key into the vault)",
+    )
+    rotate.set_defaults(func=rotate_audit_key_cmd)
 
-def run(args) -> None:
-    """Dispatch to the chosen admin sub-action."""
-    args.func(args)
+
+def run(args) -> int:
+    """Dispatch to the chosen admin sub-action and return its exit code."""
+    result = args.func(args)
+    return 0 if result is None else int(result)
 
 
 # -- actions ---------------------------------------------------------------
 
-def create_user_cmd(args) -> None:
+
+def create_user_cmd(args) -> int:
     """Create a user with a bcrypt-hashed password."""
     try:
         init_db()
@@ -58,11 +78,12 @@ def create_user_cmd(args) -> None:
         user = create_user(args.username, args.password, args.role)
     except Exception as exc:  # noqa: BLE001 - surface DB/validation errors
         error(str(exc))
-        return
+        return 1
     success(f"user '{user.username}' created with role '{user.role}'")
+    return 0
 
 
-def init_vault_cmd(args) -> None:
+def init_vault_cmd(args) -> int:
     """Create the vault file with the given master password."""
     vault = Vault(data_path("config", "vault.enc"))
     try:
@@ -70,40 +91,73 @@ def init_vault_cmd(args) -> None:
         vault.create(args.master_password, secrets)
     except Exception as exc:  # noqa: BLE001
         error(str(exc))
-        return
+        return 1
     success(f"vault created at {vault.path}")
+    return 0
 
 
-def unlock_vault_cmd(args) -> None:
+def unlock_vault_cmd(args) -> int:
     """Unlock the vault and report the stored secret names."""
     vault = Vault(data_path("config", "vault.enc"))
     if not vault.exists():
         error("no vault exists yet - run 'sentinelsx admin init-vault' first")
-        return
+        return 1
     if not vault.unlock(args.master_password):
-        error("wrong master password or corrupt vault")
-        return
-    console.print(f"vault unlocked; stored secrets: {', '.join(vault.keys()) or '(none)'}")
+        error(
+            "wrong master password or corrupt vault"
+            + (f" ({vault.last_error})" if vault.last_error else "")
+        )
+        return 1
+    console.print(
+        f"vault unlocked; stored secrets: {', '.join(vault.keys()) or '(none)'}"
+    )
+    return 0
 
 
-def generate_keys_cmd(args) -> None:
+def generate_keys_cmd(args) -> int:
     """Generate JWT + audit HMAC secrets and store them in the vault."""
     from ...core.crypto import generate_secret
 
     vault = Vault(data_path("config", "vault.enc"))
     if not vault.exists():
         error("no vault exists yet - run 'sentinelsx admin init-vault' first")
-        return
+        return 1
     if not vault.unlock(args.master_password):
-        error("wrong master password")
-        return
+        error(
+            "wrong master password"
+            + (f" ({vault.last_error})" if vault.last_error else "")
+        )
+        return 1
     for name in ("jwt_secret", "audit_hmac_key"):
         if vault.get(name) is None:
             vault.set(name, generate_secret().hex())
     success(f"secrets ready: {', '.join(n for n in ('jwt_secret', 'audit_hmac_key'))}")
+    return 0
+
+
+def rotate_audit_key_cmd(args) -> int:
+    """Archive the audit log and start a new chain with a fresh signing key."""
+    from ...core.audit import rotate_key
+
+    try:
+        archive, key_file = rotate_key(vault_password=args.master_password)
+    except Exception as exc:  # noqa: BLE001
+        error(str(exc))
+        return 1
+    if archive is not None:
+        success(f"previous audit chain archived at {archive}")
+    else:
+        success("no previous audit chain to archive")
+    success(f"new audit signing key written to {key_file}")
+    console.print(
+        "[dim]the archived chain can no longer be verified with the new key - "
+        "keep it for forensics[/dim]"
+    )
+    return 0
 
 
 # -- helpers ---------------------------------------------------------------
+
 
 def _parse_secrets(pairs: list) -> dict:
     secrets = {}

@@ -7,8 +7,6 @@ re-query the resolver.
 
 from __future__ import annotations
 
-from typing import Dict, List
-
 import dns.resolver
 
 from ...core.utils import validate_domain
@@ -23,7 +21,7 @@ def resolve_records(
     domain: str,
     timeout: int = DNS_TIMEOUT,
     record_types: tuple = RECORD_TYPES,
-) -> Dict[str, list]:
+) -> dict[str, list]:
     """Resolve the DNS records of *domain*.
 
     Args:
@@ -48,7 +46,7 @@ def resolve_records(
     resolver.lifetime = timeout
     resolver.timeout = timeout
 
-    result: Dict[str, list] = {}
+    result: dict[str, list] = {}
     for rtype in record_types:
         try:
             answers = resolver.resolve(domain, rtype)

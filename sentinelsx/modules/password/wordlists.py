@@ -8,8 +8,8 @@ need to be held in memory at once.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator, Optional
 
 from ...core.utils import resource_path
 
@@ -28,15 +28,21 @@ DEFAULT_USERNAMES: tuple = ("admin", "root", "user", "administrator", "test")
 
 #: Simple leet-speak substitutions used by the mutation generator.
 _LEET_MAP: dict = {
-    "a": "4", "e": "3", "i": "1", "o": "0", "s": "5",
-    "t": "7", "b": "8", "g": "9",
+    "a": "4",
+    "e": "3",
+    "i": "1",
+    "o": "0",
+    "s": "5",
+    "t": "7",
+    "b": "8",
+    "g": "9",
 }
 
 #: Common suffixes appended by the mutation generator.
 _SUFFIXES: tuple = ("!", "1", "123", "123!", "2023", "2024", "2025", "@", "#", "01")
 
 
-def resolve_wordlist(name_or_path: Optional[str] = None) -> Path:
+def resolve_wordlist(name_or_path: str | None = None) -> Path:
     """Resolve a wordlist name (from :data:`PASSWORD_LISTS`) or a file path.
 
     Args:
@@ -65,7 +71,7 @@ def resolve_wordlist(name_or_path: Optional[str] = None) -> Path:
     return path
 
 
-def iter_wordlist(name_or_path: Optional[str] = None) -> Iterator[str]:
+def iter_wordlist(name_or_path: str | None = None) -> Iterator[str]:
     """Yield password candidates from a wordlist, one line at a time.
 
     Lines are stripped, lower-cased (passwords are case-insensitive by
@@ -122,4 +128,4 @@ def mutate(word: str) -> Iterator[str]:
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     print(list_password_lists())
-    print("first 5 of default list:", list(next(iter_wordlist("10k")) for _ in range(5)))
+    print("first 5 of default list:", [next(iter_wordlist("10k")) for _ in range(5)])

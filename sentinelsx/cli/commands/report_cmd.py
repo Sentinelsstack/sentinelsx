@@ -14,24 +14,30 @@ def add_parser(subparsers) -> None:
     parser = subparsers.add_parser(
         "report", help="generate a report from scan/assessment data"
     )
-    parser.add_argument("--input", required=True, metavar="PATH",
-                        help="input JSON data file")
-    parser.add_argument("--format", default="html",
-                        choices=["json", "html", "pdf"],
-                        help="report format")
-    parser.add_argument("--output", metavar="PATH", help="output file path")
+    parser.add_argument(
+        "--input", required=True, metavar="PATH", help="input JSON data file"
+    )
+    parser.add_argument(
+        "--format",
+        required=True,
+        choices=["json", "html", "pdf"],
+        help="report format",
+    )
+    parser.add_argument(
+        "--output", required=True, metavar="PATH", help="output file path"
+    )
     parser.set_defaults(func=run)
 
 
-def run(args) -> None:
-    """Execute the report command."""
+def run(args) -> int:
+    """Execute the report command. Returns exit code."""
     try:
         data = _load_json(args.input)
     except Exception as exc:  # noqa: BLE001 - surface file/parse errors
         error(f"could not read input: {exc}")
-        return
+        return 1
 
-    output = args.output or f"reports/report.{args.format}"
+    output = args.output
     try:
         console.print(
             f"[bold cyan]Generating {args.format.upper()} report[/bold cyan] "
@@ -40,8 +46,9 @@ def run(args) -> None:
         path = Reporter().generate(args.format, data, output)
     except Exception as exc:  # noqa: BLE001 - surface generator errors
         error(str(exc))
-        return
+        return 1
     success(f"{args.format.upper()} report written to {path}")
+    return 0
 
 
 def _load_json(path: str):

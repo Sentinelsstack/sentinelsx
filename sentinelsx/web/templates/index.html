@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Console</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">web console</span></h1>
+  </div>
+  <nav id="tabs">
+    {% for name in forms %}<button class="tab" data-cmd="{{ name }}">{{ name }}</button>{% endfor %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+    <button id="logout-btn" class="mini">sign out</button>
+  </div>
+  {% endif %}
+</header>
+
+<main>
+  <section class="panel hidden" id="intro">
+    <h2>Welcome</h2>
+    <p>Pick a module tab above. Every action runs the real SentinelsX CLI
+       locally and shows its output below.</p>
+    <p class="warn">Authorized use only &mdash; only run scans and exploits
+       against systems you own or are explicitly authorised to test.</p>
+  </section>
+
+  {% for name, fields in forms.items() %}
+  <section class="panel hidden form-panel" id="panel-{{ name }}">
+    <h2>{{ name }}</h2>
+    <form class="tool-form" data-cmd="{{ name }}">
+      {% for f in fields %}
+      <div class="field kind-{{ f.kind }}">
+        <label>{{ f.label }}</label>
+        {% if f.kind == "bool" %}
+          <input type="checkbox" data-flag="{{ f.flag }}">
+        {% elif f.kind == "select" %}
+          <select data-flag="{{ f.flag }}">
+            {% for opt in f.options %}
+            <option value="{{ opt }}" {% if f.default == opt %}selected{% endif %}>{{ opt }}</option>
+            {% endfor %}
+          </select>
+        {% elif f.kind == "textarea" %}
+          <textarea rows="3" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}"></textarea>
+        {% elif f.kind == "number" %}
+          <input type="number" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
+        {% else %}
+          <input type="text" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
+        {% endif %}
+      </div>
+      {% endfor %}
+      <div class="field kind-text">
+        <label>Extra CLI args (optional)</label>
+        <input type="text" class="extra-args" placeholder="--verbose --json ...">
+      </div>
+      <button type="submit" class="run-btn">Run {{ name }}</button>
+      <button type="button" class="bg-btn" data-cmd="{{ name }}">Background run</button>
+      <span class="spinner hidden">&#9696;&#9697; running&hellip;</span>
+    </form>
+  </section>
+  {% endfor %}
+
+  <section class="panel results hidden" id="results">
+    <h2>Output <button id="clear-results" class="mini">&times; clear</button></h2>
+    <pre id="output"></pre>
+  </section>
+
+  <section class="panel hidden" id="panel-handler-session">
+    <h2>Live handler sessions</h2>
+    <p class="warn">Interactive sessions of the process-wide multi-handler.
+    Start a listener, wait for callbacks (or connect to a bind shell), and
+    drive commands directly — independent of form runs.</p>
+    <div class="handler-grid">
+      <div class="handler-state">
+        <button id="sel-start" type="button">Start listener</button>
+        <button id="sel-stop" type="button">Stop listener</button>
+        <span id="sel-status" class="muted">checking&hellip;</span>
+      </div>
+      <div class="handler-bind">
+        <input type="text" id="sel-bind-host" placeholder="bind shell host">
+        <input type="number" id="sel-bind-port" placeholder="port">
+        <button id="sel-bind" type="button">Connect bind session</button>
+      </div>
+    </div>
+    <div class="handler-sessions">
+      <h3>Sessions <button id="sel-refresh" class="mini" type="button">refresh</button></h3>
+      <ul id="sel-list" class="muted-notice">no sessions yet</ul>
+    </div>
+    <div class="handler-interact">
+      <h3>Interact</h3>
+      <input type="number" id="sel-cmd-id" placeholder="session id" style="max-width:9rem">
+      <input type="text" id="sel-cmd" placeholder="command, e.g. id">
+      <input type="number" id="sel-cmd-timeout" placeholder="timeout (s)" value="5" style="max-width:7rem">
+      <button id="sel-run" type="button">Run on session</button>
+      <button id="sel-close" type="button">Close session</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  SentinelsX &middot; local web console &middot; bound to localhost only
+</footer>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

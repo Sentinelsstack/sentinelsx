@@ -9,14 +9,17 @@ only - slow down (``delay``), cap attempts and target only systems you own.
 from __future__ import annotations
 
 import base64
+import logging
 import socket
+import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, Iterator, List, Optional
 
 import requests
 
 from ...core.audit import log_event
+from ...core.http_proxy import proxies
 from ...core.utils import validate_host, validate_port
 from .wordlists import DEFAULT_USERNAMES, iter_wordlist
 
@@ -28,10 +31,12 @@ SSH_PORT = 22
 #: A distinctive User-Agent for HTTP probes.
 _USER_AGENT = "SentinelsX/0.1.0 (authorized security assessment)"
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def _candidates(
-    wordlist: Optional[str] = None,
-    usernames: Optional[List[str]] = None,
+    wordlist: str | None = None,
+    usernames: list[str] | None = None,
     mutate: bool = False,
 ) -> Iterator[tuple]:
     """Yield ``(username, password)`` pairs from the wordlist."""
@@ -53,6 +58,7 @@ def _http_basic_auth(
             url,
             headers={"Authorization": f"Basic {token}", "User-Agent": _USER_AGENT},
             timeout=timeout,
+            proxies=proxies(),
         )
     except requests.RequestException:
         return False
@@ -82,8 +88,14 @@ def _http_form_auth(
     # 2xx/3xx or a page containing common success indicators as a hit.
     if resp.status_code in (200, 204, 301, 302, 303, 304):
         body = resp.text.lower()
-        fail_markers = ("invalid username", "invalid password", "incorrect",
-                        "login failed", "wrong password", "authentication failed")
+        fail_markers = (
+            "invalid username",
+            "invalid password",
+            "incorrect",
+            "login failed",
+            "wrong password",
+            "authentication failed",
+        )
         return not any(marker in body for marker in fail_markers)
     return resp.status_code in (301, 302, 303)
 
@@ -105,20 +117,20 @@ def _ssh_banner_check(
 
 def brute_force(
     host: str,
-    port: Optional[int] = None,
+    port: int | None = None,
     service: str = "http-basic",
-    wordlist: Optional[str] = None,
-    usernames: Optional[List[str]] = None,
+    wordlist: str | None = None,
+    usernames: list[str] | None = None,
     path: str = "/",
     ssl: bool = False,
     username_field: str = "username",
     password_field: str = "password",
-    timeout: Optional[float] = None,
+    timeout: float | None = None,
     delay: float = 0.0,
-    max_attempts: Optional[int] = None,
+    max_attempts: int | None = None,
     max_workers: int = 1,
     user: str = "operator",
-) -> Dict[str, object]:
+) -> dict[str, object]:
     """Attempt to find valid credentials for *host*.
 
     Args:
@@ -152,6 +164,15 @@ def brute_force(
         )
 
     if service == "ssh":
+        # Fail fast if the SSH backend is not installed: otherwise every
+        # attempt would silently return False (paramiko is optional).
+        try:
+            import paramiko  # type: ignore  # noqa: F401
+        except ImportError as exc:  # pragma: no cover - import guard
+            raise RuntimeError(
+                "SSH brute force requires the 'paramiko' package; "
+                "install it with: pip install paramiko"
+            ) from exc
         port = port or SSH_PORT
     elif service == "tcp":
         if port is None:
@@ -162,7 +183,8 @@ def brute_force(
 
     timeout = timeout if timeout is not None else DEFAULT_TIMEOUT
     log_event(
-        user, "password.brute_force",
+        user,
+        "password.brute_force",
         f"service={service} host={host} port={port}",
     )
 
@@ -178,16 +200,23 @@ def brute_force(
         banner = _ssh_banner_check(host, port, timeout)
         if not banner:
             return {
-                "service": service, "host": host, "port": port,
-                "attempts": 0, "credentials": [], "banner": None,
+                "service": service,
+                "host": host,
+                "port": port,
+                "attempts": 0,
+                "credentials": [],
+                "banner": None,
                 "note": "no SSH banner - port may be closed or filtered",
             }
 
-    found: List[Dict[str, str]] = []
+    found: list[dict[str, str]] = []
     attempts = 0
     pairs = _candidates(wordlist, usernames)
+    stop = threading.Event()  # signalled as soon as a credential is found
 
-    def _try_pair(pair: tuple) -> Optional[Dict[str, str]]:
+    assert url is not None, "url must be set for HTTP services"
+
+    def _try_pair(pair: tuple) -> dict[str, str] | None:
         username, password = pair
         if service == "http-basic":
             ok = _http_basic_auth(url, username, password, timeout)
@@ -204,31 +233,38 @@ def brute_force(
         return None
 
     if max_workers > 1:
+        # Lazy submission so we don't burn through the entire wordlist after a
+        # hit. Stop submitting pairs the moment we have a credential.
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = []
             for pair in pairs:
+                if stop.is_set():
+                    break
                 if max_attempts is not None and attempts >= max_attempts:
                     break
                 attempts += 1
                 futures.append(pool.submit(_try_pair, pair))
             for future in as_completed(futures):
+                if stop.is_set():
+                    # Drain remaining results without blocking the runner.
+                    continue
                 result = future.result()
-                if result and result not in found:
+                if result:
                     found.append(result)
-                if found and not any(f for f in futures if not f.done()):
-                    pass
+                    stop.set()
     else:
         for pair in pairs:
+            if stop.is_set():
+                break
             if max_attempts is not None and attempts >= max_attempts:
                 break
             attempts += 1
             result = _try_pair(pair)
-            if result and result not in found:
+            if result:
                 found.append(result)
+                break
             if delay and delay > 0:
                 time.sleep(delay)
-            if found:
-                break
 
     return {
         "service": service,
@@ -250,19 +286,23 @@ def _try_ssh_password(
     """Try an SSH login using raw paramiko if installed.
 
     Returns ``False`` on any connection/authentication failure so a wrong
-    password never aborts the run. ``paramiko`` is an optional dependency.
+    password never aborts the run. ``paramiko`` is an optional dependency; the
+    SSH service guard in :func:`brute_force` checks that it is present before
+    the first attempt so a missing install fails fast.
     """
-    try:
-        import paramiko  # type: ignore
-    except ImportError:
-        # No paramiko: fall back to banner-only probe so we never hang.
-        return False
+    import paramiko  # type: ignore  # noqa: WPS433 - intentional lazy import
+
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
         client.connect(
-            hostname=host, port=port, username=username, password=password,
-            timeout=timeout, look_for_keys=False, allow_agent=False,
+            hostname=host,
+            port=port,
+            username=username,
+            password=password,
+            timeout=timeout,
+            look_for_keys=False,
+            allow_agent=False,
             banner_timeout=timeout,
         )
     except (paramiko.AuthenticationException, OSError, paramiko.SSHException):
@@ -270,8 +310,8 @@ def _try_ssh_password(
     finally:
         try:
             client.close()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Error closing SSH client: %s", exc)
     return True
 
 
@@ -300,7 +340,10 @@ def _tcp_echo_check(
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     print(
         brute_force(
-            "127.0.0.1", service="ssh", port=22,
-            wordlist="ssh-top20", max_attempts=5,
+            "127.0.0.1",
+            service="ssh",
+            port=22,
+            wordlist="ssh-top20",
+            max_attempts=5,
         )
     )

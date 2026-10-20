@@ -1,0 +1,831 @@
+"""Generate the SentinelsX User Guide PDF (docs/SentinelsX_User_Guide.pdf).
+
+Reproducible build:  python docs/generate_user_guide.py
+
+The content below is derived from the actual CLI help texts (dumped with
+``python -m sentinelsx.cli.main <cmd> --help``) and the web console
+implementation (sentinelsx/web/server.py) - keep both in sync when flags
+change.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Flowable,
+    Frame,
+    Image,
+    KeepTogether,
+    PageBreak,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+from reportlab.platypus.tableofcontents import TableOfContents
+
+VERSION = "0.1.0"
+OUT = Path(__file__).resolve().parent / "SentinelsX_User_Guide.pdf"
+
+
+def _find_logo() -> Path | None:
+    """Locate the SentinelStack logo in docs/ (any common image format)."""
+    docs = Path(__file__).resolve().parent
+    for hit in sorted(docs.glob("*logo*")):
+        if hit.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            return hit
+    return None
+
+ACCENT = colors.HexColor("#0f172a")
+ACCENT_MID = colors.HexColor("#334155")
+
+_styles = getSampleStyleSheet()
+S = {
+    "title": ParagraphStyle(
+        "GTitle", parent=_styles["Title"], fontName="Helvetica-Bold",
+        fontSize=30, leading=36, textColor=ACCENT, alignment=TA_CENTER,
+    ),
+    "subtitle": ParagraphStyle(
+        "GSub", parent=_styles["Title"], fontName="Helvetica",
+        fontSize=15, leading=20, textColor=ACCENT_MID, alignment=TA_CENTER,
+    ),
+    "covermeta": ParagraphStyle(
+        "GMeta", parent=_styles["Normal"], fontName="Helvetica",
+        fontSize=11, leading=16, textColor=ACCENT_MID, alignment=TA_CENTER,
+    ),
+    "brand": ParagraphStyle(
+        "GBrand", parent=_styles["Normal"], fontName="Helvetica-BoldOblique",
+        fontSize=12.5, leading=17, textColor=colors.HexColor("#2563eb"),
+        alignment=TA_CENTER,
+    ),
+    "warn": ParagraphStyle(
+        "GWarn", parent=_styles["Normal"], fontName="Helvetica-Bold",
+        fontSize=12, leading=17, textColor=colors.HexColor("#b91c1c"),
+        alignment=TA_CENTER, spaceBefore=18, spaceAfter=6,
+    ),
+    "h1": ParagraphStyle(
+        "GH1", parent=_styles["Heading1"], fontName="Helvetica-Bold",
+        fontSize=17, leading=21, textColor=ACCENT, spaceBefore=14, spaceAfter=8,
+    ),
+    "h2": ParagraphStyle(
+        "GH2", parent=_styles["Heading2"], fontName="Helvetica-Bold",
+        fontSize=13, leading=17, textColor=ACCENT_MID, spaceBefore=10, spaceAfter=5,
+    ),
+    "body": ParagraphStyle(
+        "GBody", parent=_styles["BodyText"], fontName="Helvetica",
+        fontSize=9.7, leading=13.7, alignment=TA_LEFT, spaceAfter=5,
+    ),
+    "bullet": ParagraphStyle(
+        "GBullet", parent=_styles["BodyText"], fontName="Helvetica",
+        fontSize=9.7, leading=13.7, leftIndent=14, bulletIndent=4, spaceAfter=3,
+    ),
+    "code": ParagraphStyle(
+        "GCode", parent=_styles["Normal"], fontName="Courier",
+        fontSize=8.6, leading=12, textColor=colors.HexColor("#0f172a"),
+        backColor=colors.HexColor("#f1f5f9"),
+        borderPadding=(5, 7, 5, 7), spaceBefore=4, spaceAfter=7,
+    ),
+    "cell": ParagraphStyle(
+        "GCell", parent=_styles["Normal"], fontName="Helvetica",
+        fontSize=8.6, leading=11.5,
+    ),
+    "cellhead": ParagraphStyle(
+        "GCellHead", parent=_styles["Normal"], fontName="Helvetica-Bold",
+        fontSize=8.8, leading=11.5, textColor=colors.white,
+    ),
+    "toch1": ParagraphStyle(
+        "TocH1", parent=_styles["Normal"], fontName="Helvetica-Bold",
+        fontSize=10.5, leading=15, textColor=ACCENT, leftIndent=0,
+    ),
+    "toch2": ParagraphStyle(
+        "TocH2", parent=_styles["Normal"], fontName="Helvetica",
+        fontSize=9.5, leading=13.5, textColor=ACCENT_MID, leftIndent=16,
+    ),
+}
+
+
+# -- flowables -----------------------------------------------------------------------
+
+
+class Heading(Flowable):
+    """A bookmarked heading that also feeds the auto table of contents."""
+
+    def __init__(self, text: str, level: int, style_key: str):
+        super().__init__()
+        self.text = text
+        self.level = level
+        self.style_key = style_key
+        self._para = Paragraph(text, S[style_key])
+
+    def wrap(self, availWidth, availHeight):
+        return self._para.wrap(availWidth, availHeight)
+
+    def draw(self):
+        self._para.drawOn(self.canv, 0, 0)
+
+    def drawOn(self, canvas, x, y, _sW=0):
+        key = f"gh_{self.level}_{hash((self.text, self.level))}"
+        canvas.bookmarkPage(key)
+        self.canv.addOutlineEntry(
+            self.text, key, level=self.level - 1, closed=(self.level > 1)
+        )
+        self._guide_notify = (self.level, self.text, key)
+        super().drawOn(canvas, x, y, _sW)
+
+
+def h1(text: str) -> Heading:
+    return Heading(text, 1, "h1")
+
+
+def h2(text: str) -> Heading:
+    return Heading(text, 2, "h2")
+
+
+def p(text: str):
+    return Paragraph(text, S["body"])
+
+
+def bullets(items: list[str]):
+    return [Paragraph(f"&bull;&nbsp;&nbsp;{it}", S["bullet"]) for it in items]
+
+
+def code(text: str):
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return Spacer(1, 1) if not text.strip() else Paragraph(text.replace("\n", "<br/>"), S["code"])
+
+
+def table(headers: list[str], rows: list[list[str]], widths=None):
+    data = [[Paragraph(h, S["cellhead"]) for h in headers]]
+    for row in rows:
+        data.append([Paragraph(str(c), S["cell"]) for c in row])
+    t = Table(data, colWidths=widths, repeatRows=1)
+    t.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), ACCENT_MID),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    return t
+
+
+def cmd_ref(name: str, purpose: str, usage: str, flags: list[list[str]], examples: list[str], note: str = ""):
+    """One command reference block: heading, purpose, flag table, examples."""
+    flows = [h2(f"{name}"), p(purpose)]
+    if note:
+        flows.append(p(f"<b>Note:</b> {note}"))
+    flows.append(table(["Flag", "Meaning"], flags, widths=[62 * mm, None]))
+    flows.append(Spacer(1, 3))
+    flows += [code(e) for e in examples]
+    flows.append(Spacer(1, 5))
+    return KeepTogether(flows) if len(flows) < 4 else flows
+
+
+def _flatten(items):
+    """Platypus stories must be flat flowables (multiBuild does not nest)."""
+    out = []
+    for it in items:
+        if isinstance(it, (list, tuple)):
+            out.extend(_flatten(it))
+        else:
+            out.append(it)
+    return out
+
+
+def build() -> Path:
+    """Render the full guide and return the PDF path."""
+    story: list = []
+
+    # ---------------------------------------------------------------- cover
+    story += [Spacer(1, 14 * mm)]
+    logo = _find_logo()
+    if logo is not None:
+        img = ImageReader(str(logo))
+        iw, ih = img.getSize()
+        side = 72 * mm
+        story += [Image(str(logo), width=side, height=side * ih / iw, hAlign="CENTER")]
+        story += [Spacer(1, 10 * mm)]
+    story += [
+        Paragraph("SentinelsX", S["title"]),
+        Paragraph("User Guide &mdash; Command Line and Web Console", S["subtitle"]),
+        Spacer(1, 6 * mm),
+        Paragraph("a SentinelStack product", S["brand"]),
+        Spacer(1, 10 * mm),
+        Paragraph(f"Version {VERSION} &middot; {date.today().isoformat()}", S["covermeta"]),
+        Paragraph("Penetration-testing framework: reconnaissance, scanning, exploitation, defense, reporting", S["covermeta"]),
+        Spacer(1, 30 * mm),
+        Paragraph("AUTHORIZED USE ONLY &mdash; run SentinelsX only against systems you own or are explicitly authorised to test.", S["warn"]),
+        PageBreak(),
+    ]
+
+    # ------------------------------------------------------------------- toc
+    story += [
+        Paragraph("Table of Contents", S["h1"]),
+        None,  # placeholder replaced below
+    ]
+    toc = TableOfContents()
+    toc.levelStyles = [S["toch1"], S["toch2"]]
+    story[-1] = toc
+
+    # ------------------------------------------------------ 1. introduction
+    story += [
+        h1("1. About SentinelsX"),
+        p(
+            "SentinelsX is a modular, offline-first penetration-testing framework. "
+            "One Python package provides reconnaissance, port scanning with service/OS "
+            "fingerprinting, offline CVE correlation, web-application testing, credential "
+            "auditing, exploit and payload tooling, defensive analysis, and reporting - through "
+            "three consistent front-ends: the <b>command line</b>, an <b>interactive REPL</b>, and a "
+            "<b>web console</b>."
+        ),
+        p("Headline capabilities:"),
+        *bullets(
+            [
+                "Native port scanning (connect/SYN/ACK/UDP) without the nmap binary, plus optional nmap delegation; resumable scans with progress checkpoints.",
+                "Offline CVE correlation against a curated map (no cloud dependency).",
+                "Recon with subdomain enumeration, DNS hygiene checks (SPF/DMARC/DNSSEC/DNSBL), WHOIS and technology fingerprinting.",
+                "Web-app assessment: crawler, XSS/SQLi probes (error-based, boolean differential and time-based blind, on query params and form fields), NoSQL operator injection (with auth-bypass detection), LFI, open redirect, security headers, directory enumeration, WAF fingerprinting.",
+                "Findings spine: every module maps results to canonical findings, persisted with run ids for baseline diffing and CI gating (SARIF 2.1.0 output).",
+                "Engagement scope control: YAML scope files, signed tamper-evident engagements, and a hardened mode that refuses unsauthorised or unsigned runs.",
+                "Interactive REPL and a browser console with JWT login, RBAC and CSRF protection.",
+                "Plugin API letting external Python modules subscribe to framework events.",
+            ]
+        ),
+        h2("1.1 Safety and threat model"),
+        p(
+            "SentinelsX enforces <b>authorisation</b> (scope checks, signed engagements) and "
+            "<b>tamper-evidence</b> (an HMAC-chained audit log; signed engagement files). It does not "
+            "defend against a local attacker with full disk access - keys live in the local encrypted "
+            "vault by design. Run it on systems you control, and keep the web console bound to "
+            "localhost unless you deliberately expose it with HTTPS and authentication."
+        ),
+        h2("1.2 Installation"),
+        code(
+            "python -m pip install -e C:\\xampp\\htdocs\\StrikeX   # or your checkout path\n"
+            "sentinelsx --version          # short form once installed\n"
+            "python -m sentinelsx.cli.main --version   # works without installation"
+        ),
+        p(
+            "Extra runtime components: <b>scapy</b> (SYN/ICMP/traceroute; Npcap on Windows), the "
+            "<b>nmap binary</b> (optional --use-nmap), <b>PySocks</b> (SOCKS proxies), <b>Flask</b> "
+            "(web console) and <b>msfvenom</b> (optional exotic payload formats)."
+        ),
+        h2("1.3 Conventions used in this guide"),
+        *bullets(
+            [
+                "<font name='Courier'>sentinelsx</font> is the console command; substitute <font name='Courier'>python -m sentinelsx.cli.main</font> when not installed.",
+                "Almost every command accepts <font name='Courier'>--json</font> for machine-readable output and <font name='Courier'>--help</font> for its own reference.",
+                "Exit codes: 0 = success, 1 = error, 2 = usage error or unauthorised target (scope refusal), 130 = interrupted (resume hint printed).",
+                "Target arguments accept an IP, hostname, CIDR, or a full URL (scheme/path stripped; an explicit URL port is merged into the port spec).",
+            ]
+        ),
+    ]
+
+    # --------------------------------------------------------------- 2. repl
+    story += [
+        h1("2. The interactive REPL"),
+        p(
+            "Run <font name='Courier'>sentinelsx repl</font> for a persistent session in which every "
+            "line is executed exactly like a CLI command - same flags, scope checks and exit codes. "
+            "Your bash history becomes muscle memory; per-line errors never end the session."
+        ),
+        code(
+            "sentinelsx repl\n"
+            "sx> recon --target example.com --dns --dns-security\n"
+            "sx> scan --target 10.0.0.5 --ports 1-1000 --version-detect\n"
+            "sx> findings --summary\n"
+            "sx> exit"
+        ),
+        table(
+            ["Built-in", "Behavior"],
+            [
+                ["exit / quit / q", "Leave the REPL"],
+                ["help / ?", "Show the top-level command help"],
+                ["!cmd", "Run a raw console command, e.g. <font name='Courier'>!dir</font>"],
+                ["blank / #comment", "Ignored"],
+            ],
+            widths=[48 * mm, None],
+        ),
+        p("One-shot and scriptable: <font name='Courier'>sentinelsx repl -e \"scan --target 127.0.0.1\"</font> "
+           "(repeatable <font name='Courier'>-e</font>), or pipe lines into <font name='Courier'>repl</font>."),
+    ]
+
+    # ------------------------------------------------------------ 3. commands
+    story += [
+        h1("3. CLI command reference"),
+        p(
+            "Every command supports <font name='Courier'>--json</font> (raw JSON) unless noted. "
+            "Flags marked <i>(opt-in)</i> exist but are only enforced when you pass them."
+        ),
+        cmd_ref(
+            "scan",
+            "Port scanning with service/version detection, OS fingerprinting, service probes and traceroute.",
+            "sentinelsx scan --target T [options]",
+            [
+                ["--target T", "IP, hostname, CIDR or URL (see 1.3)"],
+                ["--ports SPEC", "Port spec: 1-1000, 22,80,443, ranges mixed (default 1-1000)"],
+                ["--scan-type TYPE", "connect (no privileges), syn, ack, udp"],
+                ["--timeout SEC", "Per-probe timeout"],
+                ["--version-detect", "Banner grabbing + protocol service probes"],
+                ["--scripts PROBES", "Native probes: default or http,ssh,redis,mysql,vnc,... (NSE with nmap)"],
+                ["--os-fingerprint", "Heuristic OS guess from SYN-ACK TTL/window"],
+                ["--timing 0-5", "Rate/parallelism template (native and nmap)"],
+                ["--traceroute", "Hop path to the target (scapy)"],
+                ["--discover", "Host-discovery sweep instead of port scan (IP/CIDR/hostname)"],
+                ["--use-nmap", "Delegate to the nmap binary; enables --aggressive/--decoys"],
+                ["--no-persist", "Do not write to the findings database"],
+                ["--scope PATH", "Engagement scope (opt-in)"],
+                ["--resume TOKEN|latest", "Resume an interrupted scan checkpoint"],
+                ["--chunk-size N", "Ports per checkpoint when resuming (default 2000)"],
+                ["--cve", "Offline CVE correlation of captured banners (persists findings)"],
+                ["--json", "Raw JSON output"],
+            ],
+            [
+                "sentinelsx scan --target 10.0.0.5 --ports 1-1000 --version-detect --os-fingerprint --timing 3\n"
+                "sentinelsx scan --target https://myedu.unizik.edu.ng/ --ports 80,443 --cve\n"
+                "sentinelsx scan --target 192.168.1.0/24 --discover --timing 0\n"
+                "# interrupted long scan: Ctrl+C prints a token, then:\n"
+                "sentinelsx scan --target 10.0.0.5 --ports 1-65535 --resume latest"
+            ],
+        ),
+        cmd_ref(
+            "recon",
+            "Reconnaissance: subdomain enumeration, DNS records, WHOIS, zone-transfer attempts, technology fingerprinting and DNS hygiene.",
+            "sentinelsx recon --target T [options]",
+            [
+                ["--passive", "Passive subdomain enumeration (crt.sh/HackerTarget)"],
+                ["--active", "Active subdomain brute force (wordlist DNS)"],
+                ["--zone-transfer", "Attempt DNS zone transfer (AXFR)"],
+                ["--dns", "Resolve A/AAAA/MX/NS/TXT/SOA/CNAME"],
+                ["--whois", "WHOIS registration data"],
+                ["--tech URL", "Fingerprint technologies at a URL"],
+                ["--wordlist PATH", "Custom wordlist for --active"],
+                ["--dns-security", "SPF/DMARC policy, DNSSEC presence, DNSBL reputation"],
+                ["--proxy URL", "HTTP/SOCKS proxy for module lookups"],
+                ["--save", "Persist findings (zone transfer, technologies, DNS security)"],
+                ["--scope PATH", "Engagement scope (opt-in)"],
+            ],
+            [
+                "sentinelsx recon --target example.com --passive --dns --whois\n"
+                "sentinelsx recon --target example.com --dns-security --save\n"
+                "sentinelsx recon --target https://example.com/ --tech https://example.com --proxy http://127.0.0.1:8080"
+            ],
+        ),
+        cmd_ref(
+            "webapp",
+            "Web application assessment: crawl, vulnerability probes, directory enumeration, WAF fingerprinting.",
+            "sentinelsx webapp --target http://host:8080 [options]",
+            [
+                ["--crawl / --max-pages N", "Crawl pages/forms with a page cap"],
+                ["--scan / --no-scan", "Vulnerability probes: reflected XSS, SQLi (error-based, boolean differential, time-based blind), NoSQL operator injection (incl. auth bypass), LFI, open redirect, headers - on by default"],
+                ["--dirs", "Directory/file enumeration"],
+                ["--wordlist PATH / --extensions .php,.bak", "Directory enumeration tuning"],
+                ["--delay SEC", "Politeness delay between requests"],
+                ["--allow-subdomains", "Follow links to subdomains too"],
+                ["--waf", "Fingerprint a WAF"],
+                ["--proxy URL", "HTTP/SOCKS proxy for all web requests"],
+                ["--save", "Persist findings"],
+                ["--scope PATH", "Engagement scope (opt-in)"],
+            ],
+            [
+                "sentinelsx webapp --target http://127.0.0.1:8080 --crawl --dirs --waf --save\n"
+                "sentinelsx webapp --target https://example.com --crawl --max-pages 50 --proxy socks5://127.0.0.1:1080"
+            ],
+        ),
+        cmd_ref(
+            "exploit",
+            "Built-in exploit database: list/search/run against a target.",
+            "sentinelsx exploit [options]",
+            [
+                ["--list / --search QUERY", "List or search exploits (name/CVE/description)"],
+                ["--target T", "Target IP or hostname"],
+                ["--exploit NAME", "Exploit to run"],
+                ["--option KEY=VALUE", "Override an exploit option (repeatable)"],
+                ["--reverse-shell", "Spawn a reverse shell via the injection exploit"],
+                ["--lhost/--lport", "Callback listener address/port"],
+                ["--user NAME", "Audit-log attribution"],
+            ],
+            [
+                "sentinelsx exploit --list\n"
+                "sentinelsx exploit --search shellshock\n"
+                "sentinelsx exploit --target 10.0.0.5 --exploit shellshock --option path=/cgi-bin/test"
+            ],
+        ),
+        cmd_ref(
+            "payload",
+            "Payload generation: native scripts (powershell/python/bash) and msfvenom delegation.",
+            "sentinelsx payload -p TYPE --lhost H --lport P [options]",
+            [
+                ["-p/--payload TYPE", "e.g. windows/powershell_reverse_tcp (see --list)"],
+                ["--lhost/--lport", "Callback address and port"],
+                ["-f/--format FMT", "ps1/py/sh/bin natively; exe/dll/elf/apk via msfvenom"],
+                ["-e/--encoder / -i ITER", "Encoder (sentinelsx/base64|xor|chr) and layers"],
+                ["-o/--output", "Output file (default data/payloads/)"],
+            ],
+            [
+                "sentinelsx payload --list\n"
+                "sentinelsx payload -p windows/powershell_reverse_tcp --lhost 10.0.0.9 --lport 4444 -f ps1 -e sentinelsx/xor -i 2"
+            ],
+        ),
+        cmd_ref(
+            "handler",
+            "Multi-handler console that accepts reverse-shell callbacks and logs every session event (Ctrl+C to stop).",
+            "sentinelsx handler --lhost 0.0.0.0 --lport 4444",
+            [
+                ["--lhost/--lport", "Listen address and port"],
+                ["--duration SEC", "Auto-stop after N seconds (default: run until Ctrl+C)"],
+            ],
+            ["sentinelsx handler --lhost 0.0.0.0 --lport 4444"],
+        ),
+        cmd_ref(
+            "password",
+            "Password auditing: offline hash cracking, online brute force, wordlists and candidate generation.",
+            "sentinelsx password ACTION [options]  - actions: crack | brute | lists | generate",
+            [
+                ["crack --hash HASH --wordlist W", "Crack a hash (md5..sha512, bcrypt auto-detected); --hash-file for many"],
+                ["crack --mutations", "Also try leet/digit mutations"],
+                ["brute --target T --service S", "http-basic, http-form, ssh or tcp; --username repeatable; --ssl, --path for HTTP"],
+                ["brute --proxy URL", "HTTP/SOCKS proxy for HTTP service checks"],
+                ["brute --max-workers N / --delay SEC", "Parallelism vs politeness"],
+                ["generate --word W", "Candidate mutations (years, suffixes, leet; --no-* to tune)"],
+                ["--save", "Persist results - usernames or hash prefixes only, never passwords"],
+                ["--scope PATH", "Scope enforcement (brute)"],
+            ],
+            [
+                "sentinelsx password crack --hash 5f4dcc3b... --algorithm md5 --wordlist 10k --mutations\n"
+                "sentinelsx password brute --target 10.0.0.5 --service http-form --path /login --username admin\n"
+                "sentinelsx password generate --word CompanyName --output candidates.txt"
+            ],
+        ),
+        cmd_ref(
+            "transform",
+            "Data transformation pipeline (encoder/decoder chains) - the classic Burp-style decoder, scriptable.",
+            "sentinelsx transform \"text\" [--recipe ops] / --input-file PATH",
+            [
+                ["--recipe OPS", "Comma-separated operations, e.g. from_base64,to_hex"],
+                ["--recipe-file PATH", "A saved recipe JSON"],
+                ["--list", "List all available operations"],
+            ],
+            [
+                "sentinelsx transform \"SGVsbG8=\" --recipe from_base64,to_hex\n"
+                "sentinelsx transform --input-file payload.bin --list"
+            ],
+        ),
+        cmd_ref(
+            "defensive",
+            "Defensive analysis: hardening assessment of scan data, log analysis, IOC detection.",
+            "sentinelsx defensive --action X [options]",
+            [
+                ["assess --scan-result PATH", "Assess a scan result JSON for weaknesses (--persist via --save)"],
+                ["harden --scan-result PATH", "Concrete hardening recommendations"],
+                ["analyze-log --log-file PATH", "Suspicious-activity analysis of a log file"],
+                ["detect --data TEXT", "Scan free text for malicious indicators"],
+            ],
+            [
+                "sentinelsx defensive --action assess --scan-result scan.json --save\n"
+                "sentinelsx defensive --action analyze-log --log-file auth.log"
+            ],
+        ),
+        cmd_ref(
+            "findings",
+            "Query the canonical findings table written by every module (with --save, and automatically by scan).",
+            "sentinelsx findings [filters]",
+            [
+                ["--summary", "Per-severity/per-module summary"],
+                ["--severity S", "info..critical"],
+                ["--module M / --category C", "scan|recon|webapp|password|defensive|..."],
+                ["--target PREFIX", "Filter by target prefix"],
+                ["--limit N / --json", "Row cap / raw JSON"],
+            ],
+            [
+                "sentinelsx findings --summary\n"
+                "sentinelsx findings --severity high --module scan --limit 20"
+            ],
+        ),
+        cmd_ref(
+            "diff",
+            "Baseline diffing - either the two most recent persisted runs of a target, or two report files.",
+            "sentinelsx diff --target T   |   sentinelsx diff --old A.json --new B.json",
+            [
+                ["--target T", "Run-diff: new/resolved findings between the last two runs"],
+                ["--old A.json --new B.json", "Report-diff: hosts/ports gained/lost, findings NEW/RESOLVED/CHANGED"],
+                ["--fail-on SEV", "CI gating: exit 2 when a NEW finding reaches this severity"],
+                ["--json", "Machine-readable output"],
+            ],
+            [
+                "sentinelsx diff --target 10.0.0.5 --fail-on high\n"
+                "sentinelsx diff --old week1.json --new week2.json"
+            ],
+        ),
+        cmd_ref(
+            "ci",
+            "Continuous-integration gate: convert a results JSON into findings, summarise, optionally emit SARIF and gate the pipeline.",
+            "sentinelsx ci --input results.json [options]",
+            [
+                ["--module M", "adapter: auto,scan,webapp,defensive,recon,password"],
+                ["--fail-on SEV", "Threshold to fail (exit 1); default high"],
+                ["--format FMT", "table, json or sarif (SARIF 2.1.0 needs --output)"],
+                ["--output PATH", "Write formatted output to a file"],
+            ],
+            [
+                "sentinelsx ci --input scan.json --fail-on high --format sarif --output scan.sarif\n"
+                "sentinelsx ci --input webapp.json --module webapp --format json"
+            ],
+        ),
+        cmd_ref(
+            "scope",
+            "Engagement scope management: authorisation lists plus tamper-evident signing.",
+            "sentinelsx scope check|template|sign|verify [options]",
+            [
+                ["check --target T --scope S", "Check targets against a scope YAML (exit 2 = not in scope)"],
+                ["template", "Write a starter scope YAML"],
+                ["sign --file S --operator NAME --days N --out E", "Sign scope into an engagement (.sx)"],
+                ["verify --file E", "Verify a signed engagement (detects edits)"],
+            ],
+            [
+                "sentinelsx scope template > scope.yaml\n"
+                "sentinelsx scope check --target 10.0.0.5 --scope scope.yaml\n"
+                "sentinelsx scope sign --file scope.yaml --operator alice --days 14 --out scope.sx\n"
+                "sentinelsx scope verify --file scope.sx"
+            ],
+        ),
+        cmd_ref(
+            "topology",
+            "Render an attack-surface topology graph (mermaid, graphviz DOT or JSON) and export it.",
+            "sentinelsx topology --input data.json [--format F] [--output PATH]",
+            [
+                ["--format F", "mermaid (default), dot, json"],
+                ["--output PATH", "File instead of stdout"],
+            ],
+            ["sentinelsx topology --input scan.json --format dot --output topo.dot"],
+        ),
+        cmd_ref(
+            "plugins",
+            "List plugins and their event subscriptions (plugin API: PLUGIN_META + setup(api); events after_scan/after_recon/after_webapp).",
+            "sentinelsx plugins [--dir PATH] [--json]",
+            [
+                ["--dir PATH", "Override the plugin directory (default bundled plugins/, or SENTINELSX_PLUGIN_DIR)"],
+            ],
+            ["sentinelsx plugins --json"],
+        ),
+        cmd_ref(
+            "report",
+            "Render one of the shipped report generators from data JSON.",
+            "sentinelsx report --input data.json --format F --output out",
+            [
+                ["--format F", "json, html (self-contained incl. severity chart and topology graph) or pdf"],
+                ["--input/--output", "Data JSON in; formatted report out"],
+            ],
+            ["sentinelsx report --input scan.json --format html --output report.html"],
+        ),
+        cmd_ref(
+            "admin",
+            "User and secrets administration (not exposed through the web console).",
+            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys",
+            [
+                ["create-user", "Create admin/operator/viewer accounts"],
+                ["init-vault --master-password ...", "Create the encrypted secrets vault"],
+                ["generate-keys", "Write JWT/audit signing keys into the vault"],
+            ],
+            [
+                "sentinelsx admin init-vault --master-password 'change-me-now'\n"
+                "sentinelsx admin generate-keys --master-password 'change-me-now'\n"
+                "sentinelsx admin create-user --username bob --password 'S3cure!Pass' --role viewer\n"
+                "sentinelsx admin rotate-audit-key   # after a key exposure"
+            ],
+            note="viewer accounts may only run password/transform commands; see section 4.4.",
+        ),
+    ]
+
+    # ------------------------------------------------------------- 4. web gui
+    story += [
+        h1("4. The web console (GUI)"),
+        h2("4.1 Starting the server"),
+        p("Launching without authentication is for local use only - anyone able to reach the port can execute tooling:"),
+        code(
+            "python -m sentinelsx.cli.main web                     # http://127.0.0.1:5000 (no login)\n"
+            "python -m sentinelsx.cli.main web --auth --admin-password \"S3cure!Pass\"   # JWT login + RBAC + CSRF"
+        ),
+        *bullets(
+            [
+                "First run with --auth bootstraps the <b>admin</b> account with your password (omit --admin-password for a generated one, printed once).",
+                "<font name='Courier'>--host 0.0.0.0</font> listens on the LAN - do this only together with <font name='Courier'>--tls-cert/--tls-key</font> HTTPS.",
+                "<font name='Courier'>--vault-password</font> unlocks the vault to read the JWT secret (fallback: local config/jwt.key).",
+            ]
+        ),
+        code(
+            "python -m sentinelsx.cli.main web --auth --admin-password \"S3cure!Pass\" \\\n"
+            "    --host 0.0.0.0 --port 8443 --tls-cert cert.pem --tls-key key.pem --no-browser"
+        ),
+        h2("4.2 Signing in"),
+        p(
+            "Open <font name='Courier'>http://localhost:8443</font> (or 127.0.0.1:5000). With --auth you are redirected to the "
+            "login page; enter account and password. The session token is an HttpOnly, SameSite=Lax cookie; CSRF is handled "
+            "automatically (double-submit cookie + header) - you do not need to manage tokens. Without --auth the console is "
+            "immediately usable with no login."
+        ),
+        h2("4.3 What you see"),
+        table(
+            ["Area", "Purpose"],
+            [
+                ["Tool forms", "One card per tool: recon, scan, webapp, exploit, payload, handler, password, transform, defensive - fields mirror the CLI flags."],
+                ["Execute", "Runs the tool in-process and shows the CLI-style output below the form."],
+                ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
+                ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
+                ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
+            ],
+            widths=[40 * mm, None],
+        ),
+        p("The admin command (users, vault) is deliberately <b>not</b> reachable from the browser - manage accounts from the CLI only."),
+        h2("4.4 Roles"),
+        table(
+            ["Capability", "viewer", "operator", "admin"],
+            [
+                ["password / transform tools", "yes", "yes", "yes"],
+                ["password brute (online)", "no", "yes", "yes"],
+                ["recon, scan, webapp, exploit, payload, handler, defensive", "no", "yes", "yes"],
+                ["background jobs / cancel", "no", "yes", "yes"],
+                ["listener start/stop", "no", "yes", "yes"],
+                ["sessions: list / run / close", "no", "yes", "yes"],
+            ],
+            widths=[86 * mm, 20 * mm, 24 * mm, 24 * mm],
+        ),
+        p("Create additional users with <font name='Courier'>sentinelsx admin create-user</font>. Give collaborators viewer accounts: "
+           "they see only the password (offline actions) and transform cards, and cannot add free-form CLI flags."),
+        h2("4.5 Hardening the GUI"),
+        *bullets(
+            [
+                "Always use --auth on any non-loopback interface, and HTTPS for anything beyond localhost.",
+                "JWT signing keys come from the encrypted vault (admin generate-keys) or a local key file - keep both off the internet.",
+                "Every login, dispatch decision and plugin message lands in the HMAC-chained audit log (see 5.3).",
+            ]
+        ),
+    ]
+
+    # --------------------------------------------------------- 5. security
+    story += [
+        h1("5. Scope, engagements and hardened mode"),
+        p(
+            "Before touching a client, define <b>who may be tested</b> in a scope YAML "
+            "(<font name='Courier'>sentinelsx scope template</font>): include/exclude hosts, CIDRs and domains with an expiry date."
+        ),
+        code(
+            "sentinelsx scope template > scope.yaml          # edit includes/excludes\n"
+            "sentinelsx scope check --target 10.0.0.5 --scope scope.yaml   # exit 2 if outside"
+        ),
+        p(
+            "Attach it with <font name='Courier'>--scope scope.yaml</font> on recon, scan, webapp and password brute: "
+            "anything outside the allow-list is refused before the first packet."
+        ),
+        h2("5.1 Signed engagements"),
+        p(
+            "Sign the scope into a tamper-evident engagement file - an HMAC over the payload plus operator/issued/expiry "
+            "metadata, keyed with the audit-log secret:"
+        ),
+        code(
+            "sentinelsx scope sign --file scope.yaml --operator alice --days 14 --out scope.sx\n"
+            "sentinelsx scope verify --file scope.sx   # any edit to includes/excludes/expiry is detected\n"
+            "sentinelsx recon --target example.com --scope scope.sx"
+        ),
+        h2("5.2 Hardened mode"),
+        code(
+            "set SENTINELSX_REQUIRE_ENGAGEMENT=1   # Windows\n"
+            "export SENTINELSX_REQUIRE_ENGAGEMENT=1   # Linux/macOS"
+        ),
+        p(
+            "With it set, every target-taking command refuses to run without a *signed* engagement passed via --scope "
+            "(plain YAML files are rejected). Useful for staffed engagements where edits to an unsigned file must never "
+            "quietly widen the scope."
+        ),
+        h2("5.3 The audit log"),
+        p(
+            "Every security-relevant event (logins, scans, plugin messages, handler sessions) is appended to a "
+            "<b>HMAC-chained log</b>: each entry carries the HMAC of the previous one, so deletion, reordering or editing "
+            "any line breaks the chain and is caught by the built-in verifier."
+        ),
+        h2("5.4 Secrets hygiene"),
+        *bullets(
+            [
+                "Passwords are never persisted - the findings table stores usernames, or hash prefixes for cracked hashes.",
+                "Signing keys (JWT, audit) live in the encrypted vault (<font name='Courier'>admin init-vault</font>/<font name='Courier'>generate-keys</font>) with a one-time local fallback file.",
+            ]
+        ),
+    ]
+
+    # -------------------------------------------------------- 6. workflow
+    story += [
+        h1("6. Worked example: a full engagement"),
+        code(
+            "# 0) authorisation\n"
+            "sentinelsx scope template > scope.yaml\n"
+            "sentinelsx scope check --target 10.0.0.5 --scope scope.yaml\n"
+            "sentinelsx scope sign --file scope.yaml --operator alice --out scope.sx\n"
+            "\n"
+            "# 1) reconnaissance\n"
+            "sentinelsx recon --target 10.0.0.5 --passive --active --dns --dns-security --tech https://10.0.0.5 --save\n"
+            "\n"
+            "# 2) discovery + scanning with resumability\n"
+            "sentinelsx scan --target 10.0.0.5 --ports 1-65535 --scan-type syn --version-detect --os-fingerprint --timing 3 --resume latest\n"
+            "\n"
+            "# 3) CVE correlation + web application pass\n"
+            "sentinelsx webapp --target http://10.0.0.5 --crawl --dirs --waf\n"
+            "\n"
+            "# 4) findings, diffs, reports\n"
+            "sentinelsx findings --summary\n"
+            "sentinelsx diff --target 10.0.0.5\n"
+            "sentinelsx topology --input scan.json --format dot --output topo.dot\n"
+            "sentinelsx report --input scan.json --format html --output report.html\n"
+            "\n"
+            "# 5) continuous mode\n"
+            "sentinelsx ci --input scan.json --fail-on high --format sarif --output scan.sarif"
+        ),
+        p(
+            "In the REPL, the same session becomes: type each line after <font name='Courier'>sx&gt;</font>, and pipe "
+            "<font name='Courier'>--json</font> outputs into your own tooling."
+        ),
+    ]
+
+    # --------------------------------------------------- 7. troubleshooting
+    story += [
+        h1("7. Troubleshooting"),
+        table(
+            ["Symptom", "Cause / fix"],
+            [
+                ["\"Flask is required for the web GUI\"", "Install Flask: python -m pip install flask"],
+                ["ARP errors on a hostname", "Handled: URL/hostname targets resolve to IPs before the sweep; ARP is skipped for non-local networks"],
+                ["SYN/ICMP/traceroute unavailable", "Needs raw sockets: run as administrator (Windows: install Npcap)"],
+                ["\"SOCKS proxy support needs PySocks\"", "python -m pip install pysocks"],
+                ["Unknown-command / scan-refused exit 2", "Usage error, or scope check refused the target - widen the scope or pick another target"],
+                ["Resume hint with exit 130", "Scan was interrupted (Ctrl+C); resume with the printed token or --resume latest"],
+                ["\"no interrupted scan checkpoint\"", "No prior --resume run for this target; checkpoints are deleted on successful completion"],
+                ["Migrations notice on first run", "The findings DB schema upgrades itself (v2 to v3 adds run ids) - no action needed"],
+            ],
+            widths=[70 * mm, None],
+        ),
+        p(
+            "Diagnostics: add <font name='Courier'>--verbose</font> on any command; <font name='Courier'>--json</font> gives "
+            "stable machine output for automation. The runtime database is <font name='Courier'>sentinelsx/data/sentinelsx.db</font>; "
+            "the audit log and its verifier are wired through <font name='Courier'>sentinelsx.core.audit</font>."
+        ),
+        Spacer(1, 8 * mm),
+        Paragraph("End of guide - authorised use only.", S["covermeta"]),
+    ]
+
+    # ---------------------------------------------------------------- build
+    class GuideDocTemplate(BaseDocTemplate):
+        def afterFlowable(self, flowable):
+            notify = getattr(flowable, "_guide_notify", None)
+            if notify:
+                level, text, key = notify
+                self.notify("TOCEntry", (level, text, self.page, key))
+
+    doc = GuideDocTemplate(
+        str(OUT),
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=20 * mm,
+        bottomMargin=18 * mm,
+        title="SentinelsX User Guide",
+        author="SentinelsX",
+    )
+
+    frame = Frame(18 * mm, 18 * mm, A4[0] - 36 * mm, A4[1] - 38 * mm, id="normal")
+
+    def on_page(canvas, doc_):
+        canvas.saveState()
+        header = "SentinelsX User Guide"
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(ACCENT_MID)
+        canvas.drawString(18 * mm, A4[1] - 13 * mm, header)
+        canvas.drawRightString(A4[0] - 18 * mm, A4[1] - 13 * mm, f"v{VERSION}")
+        canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
+        canvas.line(18 * mm, A4[1] - 14.5 * mm, A4[0] - 18 * mm, A4[1] - 14.5 * mm)
+        canvas.drawCentredString(A4[0] / 2, 12 * mm, f"page {doc_.page}")
+        canvas.restoreState()
+
+    doc.addPageTemplates([PageTemplate(id="guide", frames=[frame], onPage=on_page)])
+    doc.multiBuild(_flatten(story))
+    return OUT
+
+
+if __name__ == "__main__":
+    path = build()
+    print(f"written: {path} ({path.stat().st_size:,} bytes)")

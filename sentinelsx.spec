@@ -7,31 +7,58 @@
 
 from PyInstaller.utils.hooks import collect_all
 
-block_cipher = None
-
 datas = [
-    ("sentinelsx/config", "config"),
+    ("sentinelsx/config/settings.yaml", "config"),
     ("sentinelsx/data/wordlists", "data/wordlists"),
     ("sentinelsx/data/profiles", "data/profiles"),
+    ("sentinelsx/data/cve_map.json", "data"),
+    ("sentinelsx/plugins", "plugins"),
+    ("sentinelsx/web/templates", "web/templates"),
+    ("sentinelsx/web/static", "web/static"),
 ]
 
 hiddenimports = [
     "sentinelsx.cli.main",
     "sentinelsx.cli.commands",
+    "sentinelsx.cli.commands.web_cmd",
+    "sentinelsx.web",
+    "sentinelsx.web.server",
+    "sentinelsx.web._runner",
     "sentinelsx.cli.commands.admin_cmd",
+    "sentinelsx.cli.commands.ci_cmd",
     "sentinelsx.cli.commands.defensive_cmd",
+    "sentinelsx.cli.commands.diff_cmd",
     "sentinelsx.cli.commands.exploit_cmd",
+    "sentinelsx.cli.commands.findings_cmd",
+    "sentinelsx.cli.commands.handler_cmd",
     "sentinelsx.cli.commands.password_cmd",
+    "sentinelsx.cli.commands.payload_cmd",
+    "sentinelsx.cli.commands.plugins_cmd",
     "sentinelsx.cli.commands.recon_cmd",
+    "sentinelsx.cli.commands.repl_cmd",
     "sentinelsx.cli.commands.report_cmd",
     "sentinelsx.cli.commands.scan_cmd",
+    "sentinelsx.cli.commands.scope_cmd",
+    "sentinelsx.cli.commands.topology_cmd",
     "sentinelsx.cli.commands.transform_cmd",
+    "sentinelsx.cli.commands.webapp_cmd",
     "sentinelsx.core.audit",
     "sentinelsx.core.auth",
     "sentinelsx.core.config",
+    "sentinelsx.core.cve",
     "sentinelsx.core.crypto",
     "sentinelsx.core.database",
+    "sentinelsx.core.diffing",
+    "sentinelsx.core.engagement",
+    "sentinelsx.core.finding_map",
+    "sentinelsx.core.findings",
+    "sentinelsx.core.http_proxy",
     "sentinelsx.core.logger",
+    "sentinelsx.core.plugins",
+    "sentinelsx.core.report_diff",
+    "sentinelsx.core.resume",
+    "sentinelsx.core.sarif",
+    "sentinelsx.core.scope",
     "sentinelsx.core.utils",
     "sentinelsx.modules.automation",
     "sentinelsx.modules.automation.scheduler",
@@ -51,8 +78,11 @@ hiddenimports = [
     "sentinelsx.modules.exploit.payload_gen",
     "sentinelsx.modules.exploit.session_manager",
     "sentinelsx.modules.network",
+    "sentinelsx.modules.network.discovery",
+    "sentinelsx.modules.network.dns_security",
     "sentinelsx.modules.network.native_scanner",
     "sentinelsx.modules.network.results_parser",
+    "sentinelsx.modules.network.service_probes",
     "sentinelsx.modules.password",
     "sentinelsx.modules.password.brute_force",
     "sentinelsx.modules.password.generator",
@@ -60,6 +90,7 @@ hiddenimports = [
     "sentinelsx.modules.password.wordlists",
     "sentinelsx.modules.recon",
     "sentinelsx.modules.recon.dns",
+    "sentinelsx.modules.recon.dns_security",
     "sentinelsx.modules.recon.subdomains",
     "sentinelsx.modules.recon.tech_detect",
     "sentinelsx.modules.recon.whois",
@@ -68,11 +99,17 @@ hiddenimports = [
     "sentinelsx.modules.reporting.html_report",
     "sentinelsx.modules.reporting.json_export",
     "sentinelsx.modules.reporting.pdf_report",
+    "sentinelsx.modules.reporting.topology",
     "sentinelsx.modules.reporting._data",
+    "sentinelsx.modules.web",
+    "sentinelsx.modules.web.crawler",
+    "sentinelsx.modules.web.dir_enum",
+    "sentinelsx.modules.web.nosql_scan",
+    "sentinelsx.modules.web.vuln_scan",
 ]
 
 # Collect package data that PyInstaller may otherwise miss (e.g. yaml).
-for pkg in ("yaml", "jinja2"):
+for pkg in ("yaml", "jinja2", "flask"):
     d, b, h = collect_all(pkg)
     datas += d
     hiddenimports += h
@@ -88,10 +125,9 @@ a = Analysis(
     runtime_hooks=[],
     excludes=["tkinter", "matplotlib", "numpy", "pandas"],
     noarchive=False,
-    block_cipher=block_cipher,
 )
 
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
@@ -113,5 +149,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version="installer/version_info.txt",
     icon="sentinelsx/data/profiles/sentinelsx.ico",
 )

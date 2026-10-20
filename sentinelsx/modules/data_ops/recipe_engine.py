@@ -9,13 +9,13 @@ loaded back so transformations are reusable and shareable.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List, Union
 
-from . import encodings, hashing, crypto_ops
+from . import encodings, hashing
 
 #: Registry of operations: name -> (callable, short description).
-OPERATIONS: Dict[str, Callable[[bytes], bytes]] = {
+OPERATIONS: dict[str, Callable[[bytes], bytes]] = {
     # encodings
     "to_base64": encodings.to_base64,
     "from_base64": encodings.from_base64,
@@ -41,7 +41,7 @@ OPERATIONS: Dict[str, Callable[[bytes], bytes]] = {
 }
 
 #: Operations requiring extra arguments (not usable in plain recipes).
-PARAMETERISED_OPERATIONS: Dict[str, str] = {
+PARAMETERISED_OPERATIONS: dict[str, str] = {
     "hmac_sha256": "secret key + data",
     "aes_encrypt_gcm": "key",
     "aes_decrypt_gcm": "key",
@@ -52,7 +52,7 @@ PARAMETERISED_OPERATIONS: Dict[str, str] = {
 }
 
 #: Human-readable descriptions for CLI help.
-DESCRIPTIONS: Dict[str, str] = {
+DESCRIPTIONS: dict[str, str] = {
     "to_base64": "Encode to standard Base64",
     "from_base64": "Decode standard Base64",
     "to_base64url": "Encode to URL-safe Base64",
@@ -88,13 +88,11 @@ def apply_operation(name: str, data: bytes) -> bytes:
             f"({PARAMETERISED_OPERATIONS[name]}); not usable in a recipe"
         )
     if name not in OPERATIONS:
-        raise KeyError(
-            f"unknown operation {name!r}; use list_operations() for choices"
-        )
+        raise KeyError(f"unknown operation {name!r}; use list_operations() for choices")
     return OPERATIONS[name](data)
 
 
-def list_operations() -> List[Dict[str, str]]:
+def list_operations() -> list[dict[str, str]]:
     """Return all recipe-usable operations with descriptions."""
     return [
         {"name": name, "description": DESCRIPTIONS.get(name, "")}
@@ -111,30 +109,27 @@ class Recipe:
         recipe.apply(b"SGVsbG8=")   # -> b"48656c6c6f"
     """
 
-    def __init__(self, operations: Union[List[str], str, None] = None,
-                 name: str = "") -> None:
+    def __init__(
+        self, operations: list[str] | str | None = None, name: str = ""
+    ) -> None:
         self.name = name or ""
-        self.operations: List[str] = []
+        self.operations: list[str] = []
         if operations:
             if isinstance(operations, str):
                 operations = [operations]
             for op in operations:
                 self.add(op)
 
-    def add(self, operation: str) -> "Recipe":
+    def add(self, operation: str) -> Recipe:
         """Append *operation* (validating it is recipe-usable)."""
         if operation in PARAMETERISED_OPERATIONS:
-            raise ValueError(
-                f"{operation!r} requires parameters and cannot be chained"
-            )
+            raise ValueError(f"{operation!r} requires parameters and cannot be chained")
         if operation not in OPERATIONS:
-            raise ValueError(
-                f"unknown operation {operation!r}; use list_operations()"
-            )
+            raise ValueError(f"unknown operation {operation!r}; use list_operations()")
         self.operations.append(operation)
         return self
 
-    def apply(self, input_data: Union[str, bytes]) -> bytes:
+    def apply(self, input_data: str | bytes) -> bytes:
         """Run every operation in order over *input_data*.
 
         Args:
@@ -151,7 +146,7 @@ class Recipe:
             data = apply_operation(op, data)
         return data
 
-    def apply_text(self, input_data: Union[str, bytes]) -> str:
+    def apply_text(self, input_data: str | bytes) -> str:
         """Convenience: run :meth:`apply` and decode the result as UTF-8."""
         return self.apply(input_data).decode("utf-8", "replace")
 
@@ -162,7 +157,7 @@ class Recipe:
         return {"name": self.name, "operations": list(self.operations)}
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Recipe":
+    def from_dict(cls, data: dict) -> Recipe:
         """Build a recipe from :meth:`to_dict` output."""
         recipe = cls(name=str(data.get("name", "")))
         for op in data.get("operations", []):
@@ -174,21 +169,21 @@ class Recipe:
         return json.dumps(self.to_dict(), indent=2)
 
     @classmethod
-    def from_json(cls, data: Union[str, bytes]) -> "Recipe":
+    def from_json(cls, data: str | bytes) -> Recipe:
         """Load a recipe from a JSON string."""
         parsed = json.loads(data.decode("utf-8") if isinstance(data, bytes) else data)
         if not isinstance(parsed, dict):
-            raise ValueError("recipe JSON must be an object")
+            raise TypeError("recipe JSON must be an object")
         return cls.from_dict(parsed)
 
-    def save(self, path: Union[str, Path]) -> None:
+    def save(self, path: str | Path) -> None:
         """Write the recipe JSON to *path*."""
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(self.to_json(), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "Recipe":
+    def load(cls, path: str | Path) -> Recipe:
         """Read a recipe previously written with :meth:`save`."""
         return cls.from_json(Path(path).read_text(encoding="utf-8"))
 

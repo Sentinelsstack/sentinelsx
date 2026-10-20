@@ -1,5 +1,8 @@
 """Unit tests for sentinelsx.core.auth (uses an in-memory database)."""
 
+import datetime
+
+import jwt
 import pytest
 
 from sentinelsx.core.auth import (
@@ -8,13 +11,14 @@ from sentinelsx.core.auth import (
     deactivate_user,
     generate_token,
     hash_password,
+    record_session,
     require_role,
     set_current_user,
     validate_role,
     verify_password,
     verify_token,
 )
-from sentinelsx.core.database import User, dispose_engine, init_db
+from sentinelsx.core.database import Session, User, dispose_engine, get_session, init_db
 
 
 @pytest.fixture(autouse=True)
@@ -76,8 +80,23 @@ def test_token_roundtrip():
 
 def test_token_wrong_secret_fails():
     token = generate_token(1, "admin", _SECRET)
-    with pytest.raises(Exception):
+    with pytest.raises(jwt.PyJWTError):
         verify_token(token, "y" * 32)
+
+
+def test_record_session_stores_hashed_token():
+    token = "live.jwt.token.value"
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    record_session(1, token, expires)
+    s = get_session()
+    try:
+        row = s.query(Session).filter_by(user_id=1).one()
+    finally:
+        s.close()
+    import hashlib
+
+    assert row.token != token
+    assert row.token == hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def test_require_role_enforces_hierarchy():

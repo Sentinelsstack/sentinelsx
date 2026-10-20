@@ -7,7 +7,7 @@
 
 general:
   app_name: "SentinelsX"
-  version: "0.1.0"
+  # The version lives in sentinelsx/__init__.py (single source of truth).
   default_role: "viewer"
 
 logging:

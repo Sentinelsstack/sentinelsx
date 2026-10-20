@@ -8,13 +8,16 @@ until the next run.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .workflow import Workflow
 
 #: Default coalescing / misfire behaviour for scheduled workflow jobs.
 _MAX_INSTANCES = 1
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class Scheduler:
@@ -31,7 +34,7 @@ class Scheduler:
 
     def __init__(self) -> None:
         self._scheduler: Any = None
-        self._jobs: Dict[str, str] = {}  # job id -> next run summary
+        self._jobs: dict[str, str] = {}  # job id -> next run summary
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -57,7 +60,7 @@ class Scheduler:
         workflow: Workflow,
         hour: int,
         minute: int = 0,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
     ) -> str:
         """Schedule *workflow* to run every day at *hour*:*minute*.
 
@@ -89,7 +92,7 @@ class Scheduler:
         self,
         workflow: Workflow,
         minutes: int = 60,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
     ) -> str:
         """Schedule *workflow* to run every *minutes* minutes."""
         self.start()
@@ -114,10 +117,11 @@ class Scheduler:
             self._scheduler.remove_job(job_id)
             self._jobs.pop(job_id, None)
             return True
-        except Exception:  # noqa: BLE001 - JobLookupError and friends
+        except Exception as exc:  # noqa: BLE001 - JobLookupError and friends
+            _LOGGER.debug("Failed to remove job %s: %s", job_id, exc)
             return False
 
-    def list_jobs(self) -> List[Dict[str, Any]]:
+    def list_jobs(self) -> list[dict[str, Any]]:
         """Return metadata for all scheduled workflow jobs."""
         if self._scheduler is None:
             return []
@@ -140,7 +144,8 @@ class Scheduler:
             return ""
         try:
             return _fmt(self._scheduler.get_job(job_id).next_run_time)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Failed to get next run for job %s: %s", job_id, exc)
             return ""
 
 
@@ -148,11 +153,11 @@ def _run_workflow_job(workflow: Workflow) -> None:
     """Execute a workflow inside the scheduler's worker thread."""
     try:
         workflow.run()
-    except Exception:  # noqa: BLE001 - a failed run must not kill the scheduler
-        pass
+    except Exception as exc:  # noqa: BLE001 - a failed run must not kill the scheduler
+        _LOGGER.error("Workflow %s failed: %s", workflow.name, exc)
 
 
-def _fmt(dt: Optional[datetime]) -> str:
+def _fmt(dt: datetime | None) -> str:
     return dt.isoformat() if dt else ""
 
 

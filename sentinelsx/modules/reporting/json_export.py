@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 from ._data import normalize
 
 
-def export_json(data: Any, filename: Union[str, Path]) -> str:
+def export_json(data: Any, filename: str | Path) -> str:
     """Write report data to a JSON file.
 
     Args:
@@ -39,7 +39,11 @@ def to_json_string(data: Any) -> str:
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     sample = {
         "target": "10.0.0.1",
-        "hosts": [{"address": "10.0.0.1",
-                   "ports": [{"port": 23, "state": "open", "service": "telnet"}]}],
+        "hosts": [
+            {
+                "address": "10.0.0.1",
+                "ports": [{"port": 23, "state": "open", "service": "telnet"}],
+            }
+        ],
     }
     print(export_json(sample, "data/report_test.json"))

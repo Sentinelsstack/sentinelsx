@@ -11,7 +11,7 @@ are explicitly permitted to test.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from ...core.audit import log_event
 from .brute_force import brute_force
@@ -36,12 +36,12 @@ class PasswordManager:
     def crack(
         self,
         target_hash: str,
-        algorithm: Optional[str] = None,
-        wordlist: Optional[str] = None,
+        algorithm: str | None = None,
+        wordlist: str | None = None,
         mutations: bool = False,
-        max_attempts: Optional[int] = None,
+        max_attempts: int | None = None,
         user: str = "operator",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Attempt to recover a single *target_hash* from a wordlist."""
         return crack_hash(
             target_hash,
@@ -54,13 +54,13 @@ class PasswordManager:
 
     def crack_batch(
         self,
-        hashes: List[str],
-        algorithm: Optional[str] = None,
-        wordlist: Optional[str] = None,
+        hashes: list[str],
+        algorithm: str | None = None,
+        wordlist: str | None = None,
         mutations: bool = False,
-        max_attempts: Optional[int] = None,
+        max_attempts: int | None = None,
         user: str = "operator",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Crack multiple hashes in a single wordlist pass."""
         return crack_hashes(
             hashes,
@@ -75,7 +75,9 @@ class PasswordManager:
         """Guess the hash algorithm of *target_hash*."""
         return detect_algorithm(target_hash)
 
-    def verify(self, target_hash: str, candidate: str, algorithm: Optional[str] = None) -> bool:
+    def verify(
+        self, target_hash: str, candidate: str, algorithm: str | None = None
+    ) -> bool:
         """Return ``True`` if *candidate* hashes to *target_hash*."""
         return verify_candidate(target_hash, candidate, algorithm=algorithm)
 
@@ -85,19 +87,19 @@ class PasswordManager:
         self,
         host: str,
         service: str = "http-basic",
-        port: Optional[int] = None,
-        wordlist: Optional[str] = None,
-        usernames: Optional[List[str]] = None,
+        port: int | None = None,
+        wordlist: str | None = None,
+        usernames: list[str] | None = None,
         path: str = "/",
         ssl: bool = False,
         username_field: str = "username",
         password_field: str = "password",
-        timeout: Optional[float] = None,
+        timeout: float | None = None,
         delay: float = 0.0,
-        max_attempts: Optional[int] = None,
+        max_attempts: int | None = None,
         max_workers: int = 1,
         user: str = "operator",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Attempt online credential guessing against *host*."""
         return brute_force(
             host,
@@ -118,11 +120,11 @@ class PasswordManager:
 
     # -- wordlists -------------------------------------------------------
 
-    def wordlists(self) -> List[Dict[str, Any]]:
+    def wordlists(self) -> list[dict[str, Any]]:
         """Return the bundled SecLists password lists."""
         return list_password_lists()
 
-    def resolve_wordlist(self, name_or_path: Optional[str] = None) -> str:
+    def resolve_wordlist(self, name_or_path: str | None = None) -> str:
         """Resolve a wordlist key/path to its absolute path."""
         return str(resolve_wordlist(name_or_path))
 
@@ -134,14 +136,14 @@ class PasswordManager:
         years: bool = True,
         suffixes: bool = True,
         leet: bool = True,
-    ) -> List[str]:
+    ) -> list[str]:
         """Return mutations of a base word as a list."""
         return generate_list(base, years=years, suffixes=suffixes, leet=leet)
 
     def generate_to_file(
         self,
         output: str,
-        bases: List[str],
+        bases: list[str],
         years: bool = True,
         suffixes: bool = True,
         leet: bool = True,
@@ -154,14 +156,14 @@ class PasswordManager:
 
 __all__ = [
     "PasswordManager",
+    "brute_force",
     "crack_hash",
     "crack_hashes",
     "detect_algorithm",
-    "verify_candidate",
-    "brute_force",
+    "dump_to_file",
     "generate",
     "generate_list",
-    "dump_to_file",
     "list_password_lists",
     "resolve_wordlist",
+    "verify_candidate",
 ]

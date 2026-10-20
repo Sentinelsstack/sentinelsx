@@ -4,12 +4,16 @@
 normalized report data using a Jinja2 template. The output includes a summary
 dashboard, a severity pie chart (Chart.js via CDN) and detailed tables for
 findings and hardening checks.
+
+The template is rendered with **autoescape enabled**: scan output (banners,
+titles, evidence) is attacker-controlled data and must never become markup in
+a report that is sent to a client.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Union
+from typing import Any
 
 from jinja2 import Template
 
@@ -24,13 +28,15 @@ SEVERITY_COLOURS = {
     "critical": "#ef4444",
 }
 
-_TEMPLATE = Template(
-    r"""<!DOCTYPE html>
+#: Autoescaping is mandatory here: the report embeds data collected from
+#: scanned hosts (service banners, page titles, evidence strings).
+_TEMPLATE = Template(r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>{{ report.meta.title }} - {{ report.meta.target }}</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js" integrity="sha384-WmdflGW9aGfoBdHc4rRyWzYuAjEmDwMdGdiPNacbwfGKxBW/SO6guzuQ76qjnSlr" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
@@ -75,6 +81,16 @@ _TEMPLATE = Template(
     <h2>Severity Distribution</h2>
     <div class="chart-wrap"><canvas id="severityChart"></canvas></div>
   </div>
+
+  {% if report.topology and report.topology.nodes %}
+  <div class="card">
+    <h2>Attack Surface Topology</h2>
+    <pre class="mermaid">
+{{ report.topology_mermaid }}
+    </pre>
+    <p><small>Graph rendered with mermaid; also available standalone via <code>sentinelsx topology</code> (mermaid/DOT/JSON).</small></p>
+  </div>
+  {% endif %}
 
   {% if report.scan.get('hosts') %}
   <div class="card">
@@ -151,13 +167,17 @@ new Chart(document.getElementById('severityChart'), {
   options: { plugins: { legend: { position: 'bottom' } } }
 });
 </script>
+{% if report.topology and report.topology.nodes %}
+<script>
+  mermaid.initialize({ startOnLoad: true, theme: 'default' });
+</script>
+{% endif %}
 </body>
 </html>
-"""
-)
+""", autoescape=True)
 
 
-def generate_html(data: Any, output_path: Union[str, Path]) -> str:
+def generate_html(data: Any, output_path: str | Path) -> str:
     """Render the normalized report data to a self-contained HTML file.
 
     Args:

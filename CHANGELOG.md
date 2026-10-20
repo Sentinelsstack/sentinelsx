@@ -4,6 +4,343 @@ All notable changes to SentinelsX are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Scope containment bug**: a CIDR *target* was reduced to its base IP, so a
+  scope including `10.0.0.0/25` authorised a scan of `10.0.0.0/16` (65 536
+  hosts instead of 128). Ranges are now only authorised when they are fully
+  contained in an authorised range, and exclude entries match by overlap.
+- **Scope refusals now exit 2** (documented contract) instead of 1, and usage
+  errors (e.g. an invalid port spec) exit 2 as well - a CI pipeline can tell
+  "not authorised - stop" from "tool error".
+- **`sentinelsx findings --limit N` returned the N *oldest* rows**; it now
+  returns the newest ones.
+- **`Vault.unlock()` raised `InvalidTag`** instead of returning `False`, so
+  `admin unlock-vault` printed an empty error and `web --auth --vault-password`
+  crashed with a bare traceback. It now returns `False` and reports the
+  reason; a wrong vault password no longer silently falls back to a different
+  signing key.
+- **`admin` failures exited 0** ("wrong password", "user exists" looked like
+  success); every admin sub-action now returns a proper exit code.
+- **The GUI password tool was broken** (the form sent `--words`, the CLI
+  expects `--word`); the form now uses the real flag, honours field defaults
+  and rejects select values outside their declared options.
+- **`--config PATH` was a no-op** (the file was only checked for existence);
+  it now actually loads the given settings file for every module.
+- **The audit chain could not be verified** after the key source changed
+  (vault key vs. local file). The key is now resolved from one source and
+  mirrored into the vault, and `admin rotate-audit-key` archives the old
+  chain and starts a new one (the exposed key was rotated).
+- **The HTML report was vulnerable to stored XSS**: scan banners collected
+  from hostile hosts were rendered unescaped. The Jinja template now uses
+  autoescape, and the CDN scripts carry integrity hashes.
+- **A broken findings adapter made the CI gate pass**; `sentinelsx ci` now
+  exits 2 when the mapping fails instead of reporting "no findings".
+- **A failed exploit exited 0**; `sentinelsx exploit` now returns 1 when the
+  engine reports no success.
+- **The payload output directory was the read-only package folder** (lost on
+  exit in a frozen build) and could be pointed at the plugin directory
+  (arbitrary code execution through the plugin loader). Payloads now go to
+  the writable runtime directory and protected directories are refused.
+- **The test suite wrote into the developer's runtime state** (findings
+  table, vault, signing keys, audit chain). The suite now runs against a
+  temporary `SENTINELSX_DATA_DIR`.
+
+### Security
+
+- The web console no longer accepts arbitrary free-form flags from a
+  request: extra arguments are validated against the flags the command
+  actually defines, `select` values are checked against their options, and a
+  `viewer` may not pass extra arguments at all nor run the online
+  `password brute` action.
+- Audit writes are serialised with a lock, so concurrent jobs can no longer
+  produce a false "tampered" chain, and the local signing keys are created
+  with owner-only permissions.
+- The signed engagement is enforced from the same object that was verified
+  (no file re-read in between).
+
+### Added
+
+- **NoSQL injection detection** in the webapp scanner (new
+  `modules/web/nosql_scan.py`): MongoDB-style operator injection
+  (`$ne`, `$gt`, `$lt`, `$exists`, `$regex`) against query parameters and form
+  fields, Mongo/JS error-signature confirmation, **authentication-bypass**
+  detection (a rejected request turned into a 200/302 by an operator
+  payload) and time-based blind probing via `$where=sleep(5)` with a repeated
+  measurement. JSON APIs are covered too: field names are harvested from the
+  payload or "field is required" error messages and operator bodies are
+  submitted. New finding types `nosql_operator_injection`,
+  `nosql_auth_bypass` and `nosql_time_based` with titles, severity floors
+  and remediations. `defensive` now flags Mongo operators (`$ne`, `$where`,
+  ...) in logs and pasted data.
+- **Deeper SQL injection detection** in the webapp scanner: boolean-based
+  probing now uses an `AND 1=1` vs `AND 1=2` differential against the baseline
+  (no more pure length false positives), a new **time-based blind** technique
+  (`SLEEP(5)`, `pg_sleep(5)`, `WAITFOR DELAY '0:0:5'` with a repeated
+  measurement, skipped on slow baselines) and **form-level SQLi probing**
+  (error/boolean/time) through discovered GET and POST form fields. New
+  finding type `sqli_time_based` (critical/confirmed) with a remediation
+  entry in the findings map.
+- **SentinelStack logo in the web console**: the GUI header badge and the
+  login page now show the SentinelStack shield logo (also used as the
+  browser tab favicon); the image ships in `sentinelsx/web/static/`.
+- **User guide (PDF)**: `docs/SentinelsX_User_Guide.pdf` - a full guide for the
+  CLI (every command with its flags and examples), the interactive REPL and the
+  web console (login, roles, jobs, listener, sessions), plus the scope/
+  engagement security model, a worked engagement walkthrough and a
+  troubleshooting chapter. The cover carries the SentinelStack logo and
+  "SentinelsX - a SentinelStack product" branding. Regenerate with
+  `python docs/generate_user_guide.py`.
+- **URL-friendly targets**: `scan --target https://site/` (and `recon`,
+  `password brute`, discovery) now accept full URLs - scheme/path are
+  stripped to the bare host before scope checks and scanning; an explicit
+  URL port (``http://site:8080``) is merged into the port spec. Discovery
+  resolves hostname/URL targets to their IPs, so `--discover` works for
+  web targets too (ARP gracefully skipped for non-local networks).
+  New helpers `parse_target`/`normalize_target` in `core.utils`.
+
+### Fixed
+
+- **WHOIS always failing on some registries**: the `.ng` registry (and other
+  registries whose port-43 WHOIS server is down or firewalled) now falls back
+  to **RDAP over HTTPS** (IANA bootstrap via `rdap.org`, port 443), trying the
+  domain first and then shorter registrable-domain suffixes. Registrar, dates,
+  name servers, status and contact emails are parsed from RDAP; the output
+  notes the data source, and total failure returns an actionable hint instead
+  of a raw socket error. The recon printer now shows name servers, status and
+  emails as well.
+- Host discovery silently rejected plain hostnames (the hostname fallback
+  was unreachable); now a non-CIDR target falls back to a single host and
+  gets DNS-resolved, with a hardened ARP probe (a bad entry no longer kills
+  the sweep) and a hostname-safe sort of the alive report.
+- Duplicate `tcp-ping` entries in the discovery report when several TCP
+  ping ports matched the same host.
+
+- **Interactive REPL** (`sentinelsx repl`): a persistent shell over the
+  whole CLI - every line is parsed and executed through the normal command
+  pipeline (same flags, scope checks and exit codes). Built-ins: `exit`/`quit`,
+  `help`, `!cmd` raw shell escape; blank lines and `#` comments ignored;
+  per-line errors never kill the session. Non-interactive too: piped stdin
+  or one-shot `sentinelsx repl -e '<command>'` (repeatable).
+- **Plugin API** (`core/plugins.py`, `sentinelsx plugins`): drop-in Python
+  plugins loaded from the bundled `plugins/` directory (override with
+  `SENTINELSX_PLUGIN_DIR` or `sentinelsx plugins --dir`). A plugin implements
+  `PLUGIN_META` + `setup(api)` and subscribes to framework events
+  (`after_scan`/`after_recon`/`after_webapp`, receiving a deep copy of the
+  JSON result); handler errors are captured and audited, never breaking the
+  host run. Ships `example_note.py` demonstrating the contract. Scan, recon
+  and webapp commands now emit their results to the event bus.
+- **Topology graph** (`sentinelsx topology`, `modules/reporting/topology.py`):
+  builds an attack-surface graph from engagement data (scan hosts/ports,
+  traceroute hops, recon inventory, findings) and renders mermaid, graphviz
+  DOT or JSON. HTML reports now embed the graph automatically (mermaid CDN,
+  severity-coloured finding nodes).
+- **Report diff** (`sentinelsx diff --old A.json --new B.json`): compares
+  two arbitrary report files at the normalised report level - hosts and
+  ports gained/removed/changed, findings added (NEW) / resolved /
+  severity-changed (CHANGED), plus per-severity deltas. The original
+  run-diff mode (`diff --target`) is unchanged and required only when
+  `--old/--new` are absent.
+
+- **DNS security quick checks** (`sentinelsx recon --dns-security`,
+  `modules/recon/dns_security.py`): pure-DNS hygiene report - SPF record
+  (with multiple-record/permerror detection), DMARC policy lookup
+  (`_dmarc` TXT, parsed ``p=`` policy), DNSSEC (DNSKEY presence) and DNSBL
+  reputation (A records checked reverse-IP style against Spamhaus ZEN,
+  Barracuda, SORBS and blocklist.de; ``127.0.0.0/8`` answers mean *listed*).
+  Missing SPF/DMARC and DNSBL listings map to findings (low/medium/high) and
+  persist with `--save`.
+- **Scan resume tokens** (`sentinelsx scan --resume`): long native scans
+  checkpoint progress every *chunk* (default 2000 ports,
+  `--chunk-size`); interrupted runs print the token and `--resume <token>`
+  (or `--resume latest` for the newest checkpoint of that target) skips
+  completed ports. Checkpoints live in `sentinelsx/config/resumes/` and are
+  deleted on completion; `--resume` with `--use-nmap` is rejected (nmap runs
+  as one process). Banner grabbing/OS fingerprinting are deferred to the end
+  of the resumed pass, so results are identical to a single-shot scan.
+- **HTTP/SOCKS proxy support**: `--proxy URL` on `webapp`, `recon` and
+  `password brute` (plus module plumbing through `core/http_proxy.py`)
+  routes all outbound HTTP through one configured proxy. Supported schemes:
+  ``http``, ``https``, ``socks5(h)``, ``socks4`` (SOCKS needs PySocks). The
+  shared crawl session and every direct ``requests`` call (technology
+  detection, subdomain sources, HTTP brute force, exploit engine search)
+  pick it up; invalid/malformed proxy URLs fail fast at CLI level.
+
+- **Authenticated web GUI** (`sentinelsx web --auth`): the Flask console can
+  now require JWT login (existing `core.auth`/RBAC primitives). Sessions are
+  ``HttpOnly`` ``SameSite=Lax`` cookies; mutating requests are CSRF-protected
+  (double-submit cookie + ``X-SX-CSRF`` header); roles gate tool dispatch
+  (``viewer`` may only run ``password``/``transform``) and interactive
+  endpoint mutations (listener/sessions/job cancel need ``operator``) -
+  enforced at dispatch and in the request guard. First run bootstraps an
+  ``admin`` account (random password printed once, `--admin-password` to
+  control it), logins/logouts are audited, the JWT secret is vault-provisioned
+  or a local key-file fallback, viewers see a filtered form catalogue, and
+  `--tls-cert/--tls-key` serve HTTPS. Without `--auth`, behaviour is unchanged.
+
+- **Signed engagement files** (`sentinelsx scope sign|verify`, `core/engagement.py`):
+  a scope YAML can be signed into a tamper-evident engagement - HMAC-SHA256
+  (audit-log key) over the scope payload plus operator/issued/lifetime
+  metadata, so edits to includes, excludes or expiry are detectable.
+  **Hardened mode** (`SENTINELSX_REQUIRE_ENGAGEMENT=1`) makes target-taking
+  commands refuse to run without a signed engagement via `--scope` (unsigned
+  files rejected; refusals keep the usual exit codes).
+
+- **Offline CVE correlation** (`sentinelsx scan --cve`, `core.cve`): service
+  banners and NSE-script outputs/mNmap results are matched against a curated
+  offline map (`sentinelsx/data/cve_map.json`, ~11 products / 20 well-known
+  CVEs: OpenSSH, nginx, Apache httpd/Tomcat/IIS, vsftpd, ProFTPD, Redis,
+  MySQL, SMB, PHP) with version ranges (optional `introduced` and `fixed`
+  bounds); unversioned banners never fire. Correlated CVE findings persist
+  with the scan and appear in the findings table/CLI.
+
+- **Baseline diffing** (`sentinelsx diff --target`): scan findings are now
+  bound to their run (`findings.run_id`, added by the v2->v3 schema
+  migration) so the two most recent runs of any target compare by stable
+  fingerprint: new findings, resolved findings and unchanged counts, with
+  optional pipeline gating (`--fail-on {none,info,low,medium,high,critical}`
+  exits 2 when a new finding reaches the threshold).
+
+- **CI gate** (`sentinelsx ci`): maps a saved results JSON of any module to
+  canonical findings (module auto-detection with structural fallback),
+  prints a summary and exits 1 when findings reach `--fail-on`; `--format
+  sarif` writes SARIF 2.1.0 for GitHub/GitLab consumption
+  (`core/sarif.py`, rule ids `module/category`, result levels
+  error/warning/note, fingerprint partialFingerprints and remediation
+  fixes).
+
+- **Engagement scope engine** (`sentinelsx core.scope` + `sentinelsx scope`):
+  one YAML scope file (include lists of hosts, CIDRs and `*.domain`
+  wildcards, hard `exclude` overrides, optional `project` metadata and
+  `expires` date after which everything is refused) enforced opt-in by
+  `--scope PATH` on `recon`, `scan` (scan + discover), `webapp` and
+  `password brute force`; out-of-scope targets are refused before any
+  network activity with a human reason and a distinct exit code. Targets
+  may be URLs or `host:port` and are reduced to their host before matching;
+  a standalone `sentinelsx scope check --target ... [--json]` validates a
+  scope file before a run (exit 2 on refusal) and `sentinelsx scope
+  template` writes a starter file. Pure string-based matching - nothing is
+  resolved over DNS.
+
+- **Canonical findings spine** (`sentinelsx core.findings` + `core.finding_map`):
+  every module's result dialect (network scan, web app testing, defensive
+  assessment, recon, password audit) is mapped into one cross-module
+  `Finding` record (module, category, severity, CVSS estimate, target, port,
+  evidence, remediation, fingerprint) and persisted in a new `findings`
+  table (created automatically on existing databases). Network scans write
+  findings through the same transaction as their Target/Scan rows;
+  `sentinelsx webapp|recon|password|defensive` opt in with a new `--save`
+  flag. Secrets are never stored: brute-force findings keep usernames only,
+  hash-cracking findings keep hash prefixes only.
+- **`sentinelsx findings` CLI**: table and `--summary` views over persisted
+  findings with `--severity/--module/--target/--category/--limit/--json`
+  filters, severity normalisation shared by every module and zero
+  dependencies on the calling module's result shape (mapping failures are
+  absorbed, never fatal).
+
+- **Graceful `--use-nmap` fallback**: when the nmap binary is missing,
+  `sentinelsx scan --use-nmap ...` no longer hard-fails. The native scanner
+  takes over (it already implements timing templates, service probes,
+  version detection, OS fingerprinting and traceroute) and the CLI prints
+  a warning that the built-in scanner was used; `nmap_fallback` is recorded
+  in the run's raw record. nmap-only features (`--aggressive`, `--decoys`)
+  still fail cleanly because they cannot be replicated natively.
+- **msfvenom-style payload factory without the binary** (`sentinelsx payload`):
+  native script payloads - `windows/powershell_reverse_tcp` (PS1),
+  `linux/python_reverse_tcp`, `linux/python_bind_tcp`,
+  `linux/bash_reverse_tcp` and raw `linux/x64/shell_reverse_tcp` shellcode
+  (`.bin`) - layered through bundled encoders `sentinelsx/base64`,
+  `sentinelsx/xor` (fresh random key per iteration, embedded rotate-decoder)
+  and `sentinelsx/chr`, with `-i N` iterations exactly like
+  `msfvenom -e ... -i N`. Non-native payload types/formats (exe, dll, elf,
+  apk) delegate to the optional `msfvenom` backend with name validation and
+  clean errors when Metasploit is not installed. Every generated file is
+  described with size + sha256 and audit-logged; every encoder is verified
+  by decode-round-trip tests.
+- **Metasploit-style multi-handler** (`sentinelsx handler` +
+  process-wide session registry): threaded reverse-shell listener accepting
+  multiple concurrent callbacks, lifecycle event stream (opened/closed/
+  listening state) consumed by the CLI (blocking run with `--duration`,
+  heartsbeats and live `[+]/[-]` session lines) and the new GUI endpoints
+  (`GET/POST/DELETE /api/listener`, `/api/sessions`, `/api/session/<id>/run`,
+  `/api/session/<id>/close`). Includes bind-payload support
+  (`SessionManager.add_by_connect`), per-session bounded transcripts,
+  passive peer-death detection (MSG_PEEK health thread), silent-by-default
+  accept (no banner that would corrupt script-shell sessions) and a shared
+  `get_exploit_manager()` singleton so GUI/CLI jobs see the same sessions.
+  The GUI gains a "payload" tab, a "handler" tab plus a live sessions
+  interaction panel (start/stop listener, connect to bind shell, list
+  sessions, run/commands, close).
+- **Background job engine for the web GUI** (`sentinelsx/web/jobs.py`):
+  every GUI action can run as a background job instead of blocking the
+  browser. `POST /api/jobs` submits a whitelisted command (argv built by
+  the same `build_argv` used by `/api/run`, now with fail-fast validation
+  of missing required fields), workers execute on a small ThreadPool,
+  stdout/stderr stream **live** into the job record, and the GUI polls
+  `GET /api/jobs/<id>` displaying output progressively. Queued jobs cancel
+  outright; running jobs abort cooperatively at the next output boundary
+  (`POST /api/jobs/<id>/cancel`, `cancel_requested` surfaced in every
+  snapshot). argparse `SystemExit` codes are captured cleanly; odd jobs
+  can't crash the server. 20 new tests (job record, manager execution,
+  history caps, Flask endpoints).
+- **Native nmap-equivalent features (no binary install required)**: timing
+  templates T0-T5 (`--timing`) controlling parallelism/delay/timeout, host
+  discovery sweeps (`--discover` with IP/CIDR/hostname targets via TCP-ping,
+  ICMP and ARP with graceful privilege degradation), protocol service
+  probes in place of default NSE scripts (`--scripts`, http/https/ssh/
+  ftp-anon/smtp/redis/mysql/vnc - read-only, single-request, audit-logged),
+  and a native TCP traceroute (`--traceroute`, hops rendered identically to
+  the nmap backend). Banner grabbing now reads server-first banners before
+  probing HTTP, fixing SSH/FTP/SMTP/MySQL greeting detection.
+- **nmap binary backend** (`sentinelsx scan --use-nmap`): delegates to the
+  installed nmap binary, parses `-oX -` XML output into the native result
+  model (ports, services, banners, scripts, traceroute), and exposes
+  timing templates (`--timing 0-5`), NSE script scanning (`--scripts`),
+  aggressive mode (`--aggressive`), traceroute (`--traceroute`) and decoy
+  scans (`--decoys`). Every target/port spec is validated before
+  execution; each run is audit-logged. When the nmap binary is absent,
+  `--use-nmap` falls back to the native scanner (with a warning) instead
+  of failing — only `--aggressive`/`--decoys` require the binary.
+- **Web application testing module** (`sentinelsx webapp`): scope-enforced
+  crawler (pages, forms, mailto addresses), reflected-XSS and error-based
+  SQLi probes, LFI/`/etc/passwd` detection, open-redirect checks, security
+  header and cookie-flag audit, dirbuster-style directory enumeration with
+  soft-404 filtering, and WAF fingerprinting. All activity flows through the
+  tamper-evident audit log; every URL is host-validated and pinned to the
+  authorised target (subdomains opt-in only).
+- **Local web GUI** (`sentinelsx web`): Flask app with browser forms for recon,
+  scan, webapp, exploit, password, transform and defensive commands; runs the CLI
+  in-process and renders structured/text output. Binds to 127.0.0.1 only;
+  `admin` command intentionally not exposed.
+- Windows version resource embedded into the PyInstaller executable
+  (`installer/version_info.txt`); optional Authenticode signing step in the
+  release workflow (activated by `SIGNING_CERT`/`SIGNING_PASSWORD` secrets).
+- Schema versioning for the runtime database (`schema_version` table) with a
+  migration runner; v1→v2 migrates plaintext session tokens to SHA-256 digests.
+  Session tokens are now stored hashed at rest.
+- Root `README.md` and `pyproject.toml` (pip-installable package with a
+  `sentinelsx` console entry point).
+- Fully pinned transitive dependency lock (`requirements.lock`) used by the
+  release workflow.
+- Unit tests for the web GUI; coverage gate raised from 30% to 60%.
+
+### Fixed
+
+- mypy type errors in test fixtures and password module return annotations.
+- CI mypy step no longer excludes ~20 core modules (exclusion list removed).
+
+### Fixed
+
+- The scope engine treated *any* `expires` date as already expired during
+  target checks (`Scope.allows`); only past-due dates now expire.
+
+### Security
+
+- Runtime artifacts (`config/vault.enc`, `config/audit_hmac.key`) are no longer
+  bundled into the executable; only `settings.yaml` ships in `config/`.
+
 ## [0.1.0] - 2026-08-20
 
 ### Added

@@ -9,22 +9,22 @@ The :class:`Recon` facade in this package combines the sub-modules into a
 single structured result.
 """
 
+from ._facade import Recon
+from .dns import resolve_records
 from .subdomains import (
     active_enumeration,
     passive_enumeration,
     zone_transfer,
 )
-from .dns import resolve_records
-from .whois import lookup
 from .tech_detect import detect
-from ._facade import Recon
+from .whois import lookup
 
 __all__ = [
     "Recon",
-    "passive_enumeration",
     "active_enumeration",
-    "zone_transfer",
-    "resolve_records",
-    "lookup",
     "detect",
+    "lookup",
+    "passive_enumeration",
+    "resolve_records",
+    "zone_transfer",
 ]

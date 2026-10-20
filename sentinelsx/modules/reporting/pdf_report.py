@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from html import escape
 from pathlib import Path
-from typing import Any, Dict, Union
+from typing import Any
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -36,7 +36,7 @@ _SEVERITY_COLOURS = {
 }
 
 
-def generate_pdf(data: Any, output_path: Union[str, Path]) -> str:
+def generate_pdf(data: Any, output_path: str | Path) -> str:
     """Render the normalized report data to a PDF file.
 
     The PDF contains: cover page, executive summary (with severity counts),
@@ -68,7 +68,7 @@ def generate_pdf(data: Any, output_path: Union[str, Path]) -> str:
     return str(target)
 
 
-def _build_story(report: Dict[str, Any]) -> list:
+def _build_story(report: dict[str, Any]) -> list:
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
         "CoverTitle", parent=styles["Title"], fontSize=30, leading=36
@@ -82,8 +82,12 @@ def _build_story(report: Dict[str, Any]) -> list:
             styles["Heading2"],
         ),
         Spacer(1, 0.5 * cm),
-        Paragraph(f"Generated: {escape(report['meta']['generated_at'])}", styles["Normal"]),
-        Paragraph(f"SentinelsX version {escape(report['meta']['version'])}", styles["Normal"]),
+        Paragraph(
+            f"Generated: {escape(report['meta']['generated_at'])}", styles["Normal"]
+        ),
+        Paragraph(
+            f"SentinelsX version {escape(report['meta']['version'])}", styles["Normal"]
+        ),
         PageBreak(),
     ]
 
@@ -118,7 +122,7 @@ def _build_story(report: Dict[str, Any]) -> list:
     return cover + exec_summary + findings + remediation + hardening
 
 
-def _summary_table(report: Dict[str, Any]) -> Table:
+def _summary_table(report: dict[str, Any]) -> Table:
     by_sev = report["summary"]["by_severity"]
     rows = [["Severity", "Count", "Severity", "Count"]]
     severities = ["critical", "high", "medium", "low", "info"]
@@ -163,7 +167,9 @@ def _findings_table(findings: list) -> Table:
                 str(f.get("cvss") if f.get("cvss") is not None else ""),
             ]
         )
-    table = Table(rows, colWidths=[2.6 * cm, 1.4 * cm, 7.6 * cm, 2.2 * cm, 1.6 * cm], repeatRows=1)
+    table = Table(
+        rows, colWidths=[2.6 * cm, 1.4 * cm, 7.6 * cm, 2.2 * cm, 1.6 * cm], repeatRows=1
+    )
     table.setStyle(
         TableStyle(
             [
@@ -187,7 +193,12 @@ def _remediation(findings: list) -> list:
             seen.add(rem)
             items.append(f"• {escape(str(rem))}")
     if not items:
-        return [Paragraph("No remediation required at this time.", ParagraphStyle("body", parent=getSampleStyleSheet()["Normal"]))]
+        return [
+            Paragraph(
+                "No remediation required at this time.",
+                ParagraphStyle("body", parent=getSampleStyleSheet()["Normal"]),
+            )
+        ]
     body = "<br/>".join(items)
     return [Paragraph(body, ParagraphStyle("remediation", fontSize=10, leading=14))]
 
@@ -199,8 +210,14 @@ def _hardening_table(checks: list) -> Table:
             [
                 escape(str(c.get("check", ""))),
                 escape(str(c.get("status", ""))),
-                Paragraph(escape(str(c.get("finding", ""))), ParagraphStyle("cell", fontSize=8, leading=10)),
-                Paragraph(escape(str(c.get("recommendation", ""))), ParagraphStyle("cell", fontSize=8, leading=10)),
+                Paragraph(
+                    escape(str(c.get("finding", ""))),
+                    ParagraphStyle("cell", fontSize=8, leading=10),
+                ),
+                Paragraph(
+                    escape(str(c.get("recommendation", ""))),
+                    ParagraphStyle("cell", fontSize=8, leading=10),
+                ),
             ]
         )
     table = Table(rows, colWidths=[3 * cm, 2 * cm, 5.5 * cm, 4.9 * cm], repeatRows=1)

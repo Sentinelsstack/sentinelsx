@@ -12,17 +12,17 @@ with a safe ``when`` expression.
 
 from __future__ import annotations
 
-import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import yaml
 
 from ...core.utils import resource_path, validate_host
 
 #: Step type -> callable(context, params) -> dict (stored in context).
-STEP_RUNNERS: Dict[str, Callable[[dict, dict], dict]] = {}
+STEP_RUNNERS: dict[str, Callable[[dict, dict], dict]] = {}
 
 
 def _register_runner(step_type: str) -> Callable:
@@ -48,9 +48,11 @@ def _run_scan(context: dict, params: dict) -> dict:
 
     target = _target(params)
     kwargs = {k: v for k, v in params.items() if k != "target"}
-    return NetworkScanner(persist=bool(params.get("persist", False))).scan(
-        target, **kwargs
-    ).as_dict()
+    return (
+        NetworkScanner(persist=bool(params.get("persist", False)))
+        .scan(target, **kwargs)
+        .as_dict()
+    )
 
 
 @_register_runner("defensive")
@@ -92,8 +94,8 @@ class Step:
     """One workflow step."""
 
     type: str
-    params: Dict[str, Any] = field(default_factory=dict)
-    key: Optional[str] = None
+    params: dict[str, Any] = field(default_factory=dict)
+    key: str | None = None
     when: str = "always"
     continue_on_error: bool = False
 
@@ -125,15 +127,15 @@ class Workflow:
     """
 
     name: str = "workflow"
-    steps: List[Step] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
 
-    def add(self, step: Step) -> "Workflow":
+    def add(self, step: Step) -> Workflow:
         self.steps.append(step)
         return self
 
     # -- execution ---------------------------------------------------------
 
-    def run(self, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def run(self, context: dict[str, Any] | None = None) -> dict[str, Any]:
         """Execute every step sequentially, sharing *context*.
 
         Returns:
@@ -151,7 +153,7 @@ class Workflow:
             try:
                 result = STEP_RUNNERS[step.type](context, dict(step.params))
                 context[step.store_key()] = result
-            except Exception as exc:  # noqa: BLE001 - report, don't abort
+            except Exception as exc:
                 if not step.continue_on_error:
                     raise
                 context["errors"].append(f"{step.type}: {exc}")
@@ -175,7 +177,7 @@ class Workflow:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Workflow":
+    def from_dict(cls, data: dict) -> Workflow:
         wf = cls(name=str(data.get("name", "workflow")))
         for raw in data.get("steps", []):
             wf.add(
@@ -192,19 +194,19 @@ class Workflow:
     def to_yaml(self) -> str:
         return yaml.safe_dump(self.to_dict(), sort_keys=False)
 
-    def save(self, path: Union[str, Path]) -> str:
+    def save(self, path: str | Path) -> str:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(self.to_yaml(), encoding="utf-8")
         return str(target)
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "Workflow":
+    def load(cls, path: str | Path) -> Workflow:
         text = Path(path).read_text(encoding="utf-8")
         return cls.from_yaml(text)
 
     @classmethod
-    def from_yaml(cls, text: str) -> "Workflow":
+    def from_yaml(cls, text: str) -> Workflow:
         data = yaml.safe_load(text) or {}
         return cls.from_dict(data)
 

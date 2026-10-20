@@ -8,7 +8,7 @@ The :class:`AutomationManager` combines workflow execution
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 from .scheduler import Scheduler
 from .workflow import PROFILES_DIR, Step, Workflow, default_full_assessment
@@ -49,7 +49,7 @@ class AutomationManager:
         """Create an empty named workflow."""
         return Workflow(name=name)
 
-    def save_profile(self, workflow: Workflow, name: Optional[str] = None) -> str:
+    def save_profile(self, workflow: Workflow, name: str | None = None) -> str:
         """Persist *workflow* to ``data/profiles/`` and return the path."""
         filename = name or workflow.name
         return workflow.save(PROFILES_DIR / f"{filename}.yaml")
@@ -59,8 +59,8 @@ class AutomationManager:
     def run(
         self,
         workflow: Workflow,
-        context: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Execute *workflow* and return the populated context."""
         return workflow.run(context)
 
@@ -71,7 +71,7 @@ class AutomationManager:
         workflow: Workflow,
         hour: int,
         minute: int = 0,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
     ) -> str:
         """Schedule *workflow* to run daily at *hour*:*minute*."""
         return self.scheduler.add_daily(workflow, hour, minute, job_id)
@@ -80,7 +80,7 @@ class AutomationManager:
         self,
         workflow: Workflow,
         minutes: int = 60,
-        job_id: Optional[str] = None,
+        job_id: str | None = None,
     ) -> str:
         """Schedule *workflow* to run every *minutes* minutes."""
         return self.scheduler.add_interval(workflow, minutes, job_id)
@@ -89,7 +89,7 @@ class AutomationManager:
         """Remove a scheduled job."""
         return self.scheduler.remove_job(job_id)
 
-    def scheduled_jobs(self) -> List[Dict[str, Any]]:
+    def scheduled_jobs(self) -> list[dict[str, Any]]:
         """List all scheduled jobs."""
         return self.scheduler.list_jobs()
 
@@ -99,10 +99,10 @@ class AutomationManager:
 
 
 __all__ = [
-    "AutomationManager",
-    "Workflow",
-    "Step",
-    "Scheduler",
-    "default_full_assessment",
     "PROFILES_DIR",
+    "AutomationManager",
+    "Scheduler",
+    "Step",
+    "Workflow",
+    "default_full_assessment",
 ]
