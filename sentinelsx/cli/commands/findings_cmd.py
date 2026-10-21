@@ -133,8 +133,11 @@ def _triage(args) -> int:
         return 1
     for message in errors:
         warn(message)
-    success(f"triaged {updated} finding(s)")
-    return 0 if updated else 1
+    if updated:
+        success(f"triaged {updated} finding(s)")
+        return 0
+    error("no findings were updated")
+    return 1
 
 
 def run(args) -> int:
