@@ -60,6 +60,30 @@ def add_parser(subparsers) -> None:
     )
     rotate.set_defaults(func=rotate_audit_key_cmd)
 
+    verify = action.add_parser(
+        "verify-audit", help="verify the HMAC chain of the audit log"
+    )
+    verify.add_argument(
+        "--log",
+        metavar="PATH",
+        help="audit log to verify (default: the live logs/audit.log)",
+    )
+    verify.add_argument(
+        "--key-file",
+        metavar="PATH",
+        help=(
+            "signing key for an archived chain (rotate-audit-key keeps a "
+            "copy); defaults to the live key/vault"
+        ),
+    )
+    verify.add_argument(
+        "--master-password",
+        default=None,
+        help="master password to read the signing key from the vault",
+    )
+    verify.add_argument("--json", action="store_true", help="machine-readable output")
+    verify.set_defaults(func=verify_audit_cmd)
+
 
 def run(args) -> int:
     """Dispatch to the chosen admin sub-action and return its exit code."""
@@ -150,10 +174,47 @@ def rotate_audit_key_cmd(args) -> int:
         success("no previous audit chain to archive")
     success(f"new audit signing key written to {key_file}")
     console.print(
-        "[dim]the archived chain can no longer be verified with the new key - "
-        "keep it for forensics[/dim]"
+        "[dim]the old chain keeps its archived key - verify it with "
+        "'sentinelsx admin verify-audit --log <archive> --key-file <key archive>'[/dim]"
     )
     return 0
+
+
+def verify_audit_cmd(args) -> int:
+    """Verify the audit chain and exit non-zero when it was tampered with."""
+    from pathlib import Path
+
+    from ...core.audit import verify_log
+    from .._console import print_json
+
+    log_path = Path(args.log) if getattr(args, "log", None) else data_path(
+        "logs", "audit.log"
+    )
+    if not log_path.exists():
+        error(f"no audit log at {log_path}")
+        return 1
+    try:
+        ok, message, entries = verify_log(
+            log_path,
+            key_file=getattr(args, "key_file", None),
+            vault_password=getattr(args, "master_password", None),
+        )
+    except Exception as exc:  # noqa: BLE001 - missing/unreadable key or log
+        error(f"could not verify {log_path}: {exc}")
+        return 1
+    payload = {
+        "ok": ok,
+        "log": str(log_path),
+        "entries": entries,
+        "message": message,
+    }
+    if getattr(args, "json", False):
+        print_json(payload)
+    elif ok:
+        success(f"audit chain intact: {entries} entrie(s) verified")
+    else:
+        error(f"audit chain BROKEN: {message}")
+    return 0 if ok else 1
 
 
 # -- helpers ---------------------------------------------------------------

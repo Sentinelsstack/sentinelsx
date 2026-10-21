@@ -59,17 +59,27 @@ def rotate_key(vault_password: str | None = None) -> tuple[Path | None, Path]:
 
     Returns:
         ``(archived_log_path_or_None, new_key_file)``.
+
+    The *old* signing key is archived next to the log
+    (``audit_hmac.key.<stamp>.bak``) so ``sentinelsx admin verify-audit
+    --log <archive> --key-file <archived key>`` can still prove the old chain.
     """
     global _logger
     log_path = data_path("logs", "audit.log")
     archive: Path | None = None
+    key_archive: Path | None = None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if log_path.exists():
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         archive = log_path.with_name(f"{log_path.name}.{stamp}.bak")
         log_path.replace(archive)
 
     key = generate_secret()
     key_file = data_path("config", "audit_hmac.key")
+    if key_file.exists():
+        # Keep the key that signed the archived chain, otherwise the archive
+        # can never be verified again (forensics need both halves).
+        key_archive = key_file.with_name(f"{key_file.name}.{stamp}.bak")
+        key_file.replace(key_archive)
     _write_key_file(key_file, key)
 
     # Mirror the new key into the vault so both sources stay in sync.
@@ -158,3 +168,35 @@ def log_event(
     return get_audit_logger(vault=vault, vault_password=vault_password).log_event(
         user, action, details, ip
     )
+
+
+def verify_log(
+    log_path: Path | str | None = None,
+    key_file: Path | str | None = None,
+    vault_password: str | None = None,
+) -> tuple[bool, str, int]:
+    """Verify the HMAC chain of one audit log.
+
+    Args:
+        log_path: Log to verify (default: the live ``logs/audit.log``).
+        key_file: Signing key for an *archived* chain (hex, as written by
+            rotation).  Defaults to the live ``config/audit_hmac.key`` -
+            or the vault key when a master password is supplied.
+        vault_password: Master password to read the key from the vault.
+
+    Returns:
+        ``(ok, message, entries)``; a missing log is reported as ok with zero
+        entries (an empty chain is trivially intact).
+    """
+    path = Path(log_path) if log_path is not None else data_path("logs", "audit.log")
+    if key_file is not None:
+        raw = Path(key_file).read_text(encoding="utf-8").strip()
+        try:
+            key = bytes.fromhex(raw)
+        except ValueError:
+            key = raw.encode("utf-8")
+    else:
+        key = _resolve_hmac_key(vault_password=vault_password)
+    logger = AuditLogger(path, key)
+    ok, message = logger.verify_chain()
+    return ok, message, len(logger.read_entries())

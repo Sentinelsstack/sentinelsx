@@ -129,15 +129,24 @@ class AuditLogger:
         return True, "ok"
 
     def read_entries(self) -> list:
-        """Return all parsed entries (for reporting/analysis)."""
+        """Return all parsed entries (for reporting/analysis).
+
+        Malformed lines are skipped rather than raising: a corrupted log is
+        reported by :meth:`verify_chain`, and forensic tooling should still be
+        able to read the intact entries around the damage.
+        """
         if not self.log_path.exists():
             return []
         entries = []
         with self.log_path.open("r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
-                if line:
+                if not line:
+                    continue
+                try:
                     entries.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
         return entries
 
     # -- internal ----------------------------------------------------------
