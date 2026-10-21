@@ -514,7 +514,7 @@ def build() -> Path:
                 ["--status S / --confidence C / --tag T", "Workflow filters (new..closed, confirmed/possible, label)"],
                 ["--target PREFIX", "Filter by target prefix"],
                 ["--limit N / --json", "Row cap / raw JSON"],
-                ["--export PATH / --format FMT", "Write the selection as jsonl (full records) or csv (stable columns)"],
+                ["--export PATH / --format FMT", "Write the selection as jsonl (full records), csv (stable columns) or sarif (CI-ready)"],
                 ["--id UUID | --all", "Selection for the triage actions below"],
                 ["--set-status S", "Move the selection through the legal transitions"],
                 ["--add-tag T / --remove-tag T", "Label findings (repeatable)"],
@@ -525,7 +525,8 @@ def build() -> Path:
                 "sentinelsx findings --severity high --module scan --limit 20\n"
                 "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli\n"
                 "sentinelsx findings --all --target 10.0.0.5 --assign alice\n"
-                "sentinelsx findings --status confirmed --export audit.csv --format csv"
+                "sentinelsx findings --status confirmed --export audit.csv --format csv\n"
+                "sentinelsx findings --severity high --export ci.sarif --format sarif"
             ],
         ),
         cmd_ref(
@@ -731,7 +732,9 @@ def build() -> Path:
             "<font name='Courier'>/api/v1/version</font> (discovery), <font name='Courier'>/api/v1/findings</font> "
             "(the same filters as the findings command plus <i>limit</i>/<i>offset</i>, status, confidence and tag; "
             "responses carry <i>total</i>, <i>count</i>, <i>offset</i> and an <i>X-Total-Count</i> header, and pages walk "
-            "from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font>, and "
+            "from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font> "
+            "(detail, <font name='Courier'>/history</font> for the triage timeline, <font name='Courier'>/triage</font> "
+            "to change it), <font name='Courier'>/api/v1/findings/export</font> (csv/jsonl/sarif downloads) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
             "<font name='Courier'>/api/v1/jobs/&lt;id&gt;/stream</font> is a Server-Sent Events feed: it replays the "
             "captured output as <i>event: output</i> frames, sends <i>event: status</i> on every state change and "
@@ -748,23 +751,33 @@ def build() -> Path:
             "The console's <font name='Courier'>/findings</font> page is a browser for the persisted findings table: "
             "filter by severity, workflow status, module, target prefix and tag, then page through the results (pages "
             "walk from newest to oldest). Viewers get a read-only table; operators and admins also get a per-row status "
-            "control."
+            "control. Clicking a title opens <font name='Courier'>/findings/&lt;id&gt;</font>, which shows the evidence, "
+            "remediation, references, raw module data and the audited triage timeline for that finding, plus a fuller "
+            "triage form (status, extra tags, assignee)."
         ),
         *bullets(
             [
                 "Triage follows the same workflow transitions as the CLI: an illegal move is refused (HTTP 409) rather than "
                 "silently applied.",
                 "Every effective change is written to the HMAC-chained audit log as findings.triage, with the actor, the "
-                "finding id and the old -> new status (plus tag/assignee deltas). This covers CLI and API triage alike.",
+                "finding id and the old -> new status (plus tag/assignee deltas). This covers CLI and API triage alike; "
+                "GET /api/v1/findings/&lt;id&gt;/history returns the same events (newest first) for one finding.",
                 "The control posts to /api/v1/findings/&lt;id&gt;/triage with status, add_tags, remove_tags, assignee or "
-                "clear_assignee. With --auth it needs an operator/admin session and the CSRF header (the page reads the "
-                "sx_csrf cookie for you); without --auth the local console stays trusted like every other action.",
+                "clear_assignee. A batch variant takes {ids, ...} at POST /api/v1/findings/triage (up to 500 ids), applies "
+                "what it can and reports per-id errors. With --auth both need an operator/admin session and the CSRF header "
+                "(the page reads the sx_csrf cookie for you); without --auth the local console stays trusted like every "
+                "other action.",
+                "The toolbar's csv / jsonl / sarif links (and GET /api/v1/findings/export?format=...) download exactly the "
+                "current filters. Exports include every workflow state by default; add include_triaged=0 to leave out "
+                "false_positive/accepted/closed findings. The CLI equivalent is findings --export PATH --format sarif.",
             ]
         ),
         code(
             "curl -X POST http://127.0.0.1:5000/api/v1/findings/<id>/triage \\\n"
             "  -H 'Content-Type: application/json' -H 'X-SX-CSRF: <sx_csrf cookie>' \\\n"
-            "  -d '{\"status\": \"confirmed\", \"add_tags\": [\"verified\"]}'"
+            "  -d '{\"status\": \"confirmed\", \"add_tags\": [\"verified\"]}'\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/findings/<id>/history'\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/findings/export?format=sarif&severity=high' -o findings.sarif"
         ),
     ]
 

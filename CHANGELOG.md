@@ -110,6 +110,20 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Finding detail view**: `/findings/<id>` shows the full record (evidence,
+  remediation, references, CWE, CVSS vector/source, raw module data) plus a
+  triage form and the audited triage timeline for that finding. Titles in the
+  findings table now link to it, and unknown ids get a proper 404 page.
+- **Triage history API**: `GET /api/v1/findings/<id>/history` returns the
+  `findings.triage` audit events for one finding, newest first (+ `limit`).
+- **Bulk triage API**: `POST /api/v1/findings/triage` takes `{ids, ...}` (up
+  to 500) and applies the same status/tag/assignee changes, returning
+  `updated` and per-id `errors`; it is operator-only like the single-id route.
+- **Finding exports from the console**: `GET /api/v1/findings/export?format=`
+  renders the current filters as a CSV, JSONL or SARIF download (attachment
+  headers, `include_triaged=0` drops dismissed findings). The findings page
+  links csv/jsonl/sarif directly, and `findings --export --format sarif`
+  brings the CLI to parity.
 - **Findings browser in the console**: `/findings` lists the persisted table
   with severity/status/module/target-prefix/tag filters and newest-first
   paging. Viewers get a read-only table; operators and admins also get an
