@@ -537,12 +537,13 @@ def build() -> Path:
                 ["--old A.json --new B.json", "Report-diff: hosts/ports gained/lost, findings NEW/RESOLVED/CHANGED"],
                 ["--fail-on SEV", "CI gating: exit 2 when a NEW finding reaches this severity"],
                 ["--include-triaged", "Also gate on findings an operator already triaged away"],
-                ["--json", "Machine-readable output"],
+                ["--json", "Machine-readable output (includes the gate verdict)"],
             ],
             [
                 "sentinelsx diff --target 10.0.0.5 --fail-on high\n"
-                "sentinelsx diff --old week1.json --new week2.json"
+                "sentinelsx diff --old week1.json --new week2.json --fail-on high"
             ],
+            note="report mode also fails on severity escalations (low -> high).",
         ),
         cmd_ref(
             "ci",
@@ -617,13 +618,20 @@ def build() -> Path:
         ),
         cmd_ref(
             "report",
-            "Render one of the shipped report generators from data JSON.",
-            "sentinelsx report --input data.json --format F --output out",
+            "Render a report from data JSON, or straight from the persisted findings table.",
+            "sentinelsx report (--input data.json | --from-db) --format F --output out",
             [
                 ["--format F", "json, html (self-contained incl. severity chart and topology graph) or pdf"],
                 ["--input/--output", "Data JSON in; formatted report out"],
+                ["--from-db", "Query persisted findings (honours --target/--module/--severity/--status/--tag/--limit)"],
+                ["--include-triaged", "Keep false_positive/accepted/closed findings (default: excluded)"],
+                ["--title T", "Report title for a --from-db report"],
             ],
-            ["sentinelsx report --input scan.json --format html --output report.html"],
+            [
+                "sentinelsx report --input scan.json --format html --output report.html\n"
+                "sentinelsx report --from-db --target 10.0.0.5 --format pdf --output client.pdf"
+            ],
+            note="a --from-db report records the filters and the number of excluded dismissed findings in its meta block.",
         ),
         cmd_ref(
             "admin",
@@ -721,14 +729,19 @@ def build() -> Path:
         p(
             "Authenticated automation can use the stable JSON API under <font name='Courier'>/api/v1</font>: "
             "<font name='Courier'>/api/v1/version</font> (discovery), <font name='Courier'>/api/v1/findings</font> "
-            "(the same filters as the findings command plus <i>limit</i>, status, confidence and tag), "
-            "<font name='Courier'>/api/v1/findings/&lt;id&gt;</font>, and <font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> "
-            "for background job state and output. With --auth these endpoints require the session cookie; without it they "
-            "behave like the local console."
+            "(the same filters as the findings command plus <i>limit</i>/<i>offset</i>, status, confidence and tag; "
+            "responses carry <i>total</i>, <i>count</i>, <i>offset</i> and an <i>X-Total-Count</i> header, and pages walk "
+            "from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font>, and "
+            "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
+            "<font name='Courier'>/api/v1/jobs/&lt;id&gt;/stream</font> is a Server-Sent Events feed: it replays the "
+            "captured output as <i>event: output</i> frames, sends <i>event: status</i> on every state change and "
+            "<i>event: end</i> when the job finishes, so a dashboard does not have to poll. With --auth these endpoints "
+            "require the session cookie; without it they behave like the local console."
         ),
         code(
             "curl -s http://127.0.0.1:5000/healthz\n"
-            "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5"
+            "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5&offset=0\n"
+            "curl -N http://127.0.0.1:5000/api/v1/jobs/<id>/stream"
         ),
     ]
 
@@ -809,6 +822,7 @@ def build() -> Path:
             "sentinelsx diff --target 10.0.0.5\n"
             "sentinelsx topology --input scan.json --format dot --output topo.dot\n"
             "sentinelsx report --input scan.json --format html --output report.html\n"
+            "sentinelsx report --from-db --target 10.0.0.5 --format pdf --output client.pdf\n"
             "\n"
             "# 5) continuous mode\n"
             "sentinelsx ci --input scan.json --fail-on high --format sarif --output scan.sarif"

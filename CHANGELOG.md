@@ -8,6 +8,9 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Report-diff gating was inert**: `diff --old/--new --fail-on` always exited
+  0 (the flag only worked in run-diff mode). It now fails on new *and*
+  severity-escalated findings, and the JSON output includes the gate verdict.
 - **Duplicate observations inflated every count**: one run could persist the
   same issue several times (same fingerprint), so summaries, diffs and
   dashboards counted it twice. `save_findings` now merges identical
@@ -107,6 +110,21 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Database-backed reports** (`report --from-db`): render JSON/HTML/PDF from
+  the persisted findings with `--target/--module/--severity/--status/--tag/
+  --limit/--title`, excluding findings an operator dismissed unless
+  `--include-triaged`. The report meta records the filters and
+  `excluded_triaged`, and each rendered finding carries its `id` and
+  `fingerprint` so the report traces back to the table.
+- **Job event stream**: `/api/jobs/<id>/stream` (also versioned at
+  `/api/v1/jobs/<id>/stream`) is a Server-Sent Events feed that replays
+  captured output, emits status changes and ends when the job finishes or the
+  follow timeout hits; dashboards no longer need to poll.
+- **API pagination**: `/api/v1/findings` accepts `offset` (pages walk newest
+  to oldest), returns `total`/`count`/`offset`/`limit` plus an `X-Total-Count`
+  header, and pushes status/confidence/tag filters into SQL so `total` is
+  accurate. `load_findings` gained `offset` and the same filters;
+  `count_findings` does the counting.
 - **Findings export and audit verification**: `findings --export PATH
   --format jsonl|csv` writes the current selection (stable CSV columns,
   joined list fields) for spreadsheets and downstream tooling, and `admin
