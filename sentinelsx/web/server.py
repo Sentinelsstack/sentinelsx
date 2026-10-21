@@ -166,7 +166,7 @@ FORMS: dict[str, list[dict[str, Any]]] = {
             "flag": "__action",
             "label": "Action",
             "kind": "select",
-            "options": ["lists", "generate"],
+            "options": ["lists", "generate", "crack", "brute"],
             "default": "lists",
             "positional": True,
         },
@@ -519,15 +519,17 @@ def allowed_flags(command: str) -> set[str]:
         return set()
 
     sub = None
+    flags: set[str] = set()
     for action in parser._actions:  # noqa: SLF001 - argparse has no public API
         if isinstance(action, argparse._SubParsersAction):
             sub = action.choices.get(command)
             if sub is not None:
                 break
+    # global flags (--verbose, --config, ...) apply to every command
+    for act in parser._actions:  # noqa: SLF001
+        flags.update(getattr(act, "option_strings", []))
     if sub is None:
-        return set()
-
-    flags: set[str] = set()
+        return flags
 
     def collect(target: Any) -> None:
         for act in target._actions:  # noqa: SLF001
@@ -602,8 +604,8 @@ def _check_viewer_subaction(role: str, command: str, argv: list[str]) -> None:
     action = argv[1] if len(argv) > 1 else ""
     if action and action not in allowed:
         raise PermissionError(
-            f"role '{role}' may only use '{command} {action}' for: "
-            + ", ".join(sorted(allowed))
+            f"role '{role}' may not use '{command} {action}'; "
+            f"allowed actions: {', '.join(sorted(allowed))}"
         )
 
 

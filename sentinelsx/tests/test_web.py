@@ -98,7 +98,41 @@ def test_build_argv_uses_select_default():
 def test_build_argv_rejects_invalid_select_value():
     """A hand-crafted select value must not smuggle in another sub-action."""
     with pytest.raises(ValueError, match="invalid value"):
-        build_argv("password", {"action": "brute", "word": ""})
+        build_argv("password", {"action": "rm -rf", "word": ""})
+
+
+def test_viewer_cannot_run_online_brute():
+    """The role policy (not the form) blocks the online password action."""
+    from sentinelsx.web.server import prepare_argv
+
+    with pytest.raises(PermissionError, match="brute"):
+        prepare_argv("password", {"action": "brute"}, "", "viewer")
+    # operators may run it
+    assert prepare_argv("password", {"action": "brute"}, "", "operator") == [
+        "password",
+        "brute",
+    ]
+
+
+def test_viewer_cannot_pass_extra_arguments():
+    """Free-form flags would turn the console into a file-read primitive."""
+    from sentinelsx.web.server import prepare_argv
+
+    with pytest.raises(PermissionError):
+        prepare_argv("transform", {"input": "x"}, "--input-file C:/secret", "viewer")
+
+
+def test_extra_arguments_must_be_known_flags():
+    """Operators may only pass flags the command actually defines."""
+    from sentinelsx.web.server import prepare_argv
+
+    assert prepare_argv("transform", {"input": "x"}, "--verbose", "operator") == [
+        "transform",
+        "x",
+        "--verbose",
+    ]
+    with pytest.raises(ValueError, match="unsupported option"):
+        prepare_argv("transform", {"input": "x"}, "--not-a-flag", "operator")
 
 
 def test_build_argv_requires_missing_fields():
