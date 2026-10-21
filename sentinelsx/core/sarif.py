@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .findings import Finding, normalise_severity
+from .findings import TRIAGED_AWAY, Finding, normalise_severity
 
 #: SARIF result level per canonical severity.
 _LEVELS = {
@@ -18,15 +18,6 @@ _LEVELS = {
     "medium": "warning",
     "low": "note",
     "info": "note",
-}
-
-#: GitHub security-severity percentage per canonical severity.
-_SECURITY_PERCENTAGE = {
-    "critical": 97.0,
-    "high": 90.0,
-    "medium": 60.0,
-    "low": 25.0,
-    "info": 1.0,
 }
 
 #: Short rule descriptions per finding category.
@@ -45,7 +36,17 @@ _CATEGORY_HELP = {
 
 
 def build_sarif(findings: list[Finding], tool: str = "SentinelsX") -> dict[str, Any]:
-    """Return a SARIF-serialisable dict covering *findings*."""
+    """Return a SARIF-serialisable dict covering *findings*.
+
+    Fidelity notes:
+
+    * ``security-severity`` is only emitted when the finding carries a real
+      CVSS score (Rule: a made-up score is worse than none) - dashboards fall
+      back to the SARIF ``level`` otherwise.
+    * triage state, confidence, CWE and tags travel in ``properties``; a
+      finding an operator triaged away is emitted with a SARIF
+      ``suppression`` so it does not re-open an alert.
+    """
     rules: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
 
@@ -54,7 +55,7 @@ def build_sarif(findings: list[Finding], tool: str = "SentinelsX") -> dict[str, 
         rule_id = f"{finding.module}/{category}"
         severity = normalise_severity(finding.severity)
         if rule_id not in rules:
-            rules[rule_id] = {
+            rule: dict[str, Any] = {
                 "id": rule_id,
                 "name": category,
                 "shortDescription": {
@@ -68,10 +69,17 @@ def build_sarif(findings: list[Finding], tool: str = "SentinelsX") -> dict[str, 
                         "see the SentinelsX user guide."
                     )
                 },
-                "properties": {
-                    "security-severity": _SECURITY_PERCENTAGE[severity]
-                },
+                "defaultConfiguration": {"level": _LEVELS[severity]},
+                "properties": {},
             }
+            if finding.references:
+                rule["helpUri"] = finding.references[0]
+            rules[rule_id] = rule
+        rule = rules[rule_id]
+        if finding.cvss is not None:
+            previous = rule["properties"].get("security-severity")
+            if previous is None or finding.cvss > float(previous):
+                rule["properties"]["security-severity"] = f"{finding.cvss:.1f}"
 
         location_uri = finding.target or "in-memory"
         result: dict[str, Any] = {
@@ -93,13 +101,33 @@ def build_sarif(findings: list[Finding], tool: str = "SentinelsX") -> dict[str, 
             "properties": {
                 "severity": severity,
                 "module": finding.module,
+                "category": category,
+                "confidence": finding.confidence,
+                "status": finding.status,
                 "cvss": finding.cvss,
+                "cvssVector": finding.cvss_vector,
+                "cvssSource": finding.cvss_source,
+                "cwe": list(finding.cwe or []),
+                "tags": list(finding.tags or []),
+                "references": list(finding.references or []),
+                "assignee": finding.assignee,
                 "port": finding.port,
                 "evidence": finding.evidence,
                 "discoveredAt": finding.discovered_at,
                 "fingerprint": finding.fingerprint,
             },
         }
+        if finding.status in TRIAGED_AWAY:
+            result["suppressions"] = [
+                {
+                    "kind": "external",
+                    "status": "accepted",
+                    "justification": f"triaged as {finding.status}",
+                }
+            ]
+        # a rule's worst level drives the dashboard badge
+        if result["level"] == "error":
+            rule["defaultConfiguration"]["level"] = "error"
         if finding.remediation:
             result["fixes"] = [{"description": {"text": finding.remediation}}]
         results.append(result)
