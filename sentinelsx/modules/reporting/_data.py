@@ -54,6 +54,16 @@ def normalize(data: str | dict | Any) -> dict[str, Any]:
         or scan.get("target")
         or (scan.get("hosts", [{}])[0].get("address", "") if scan.get("hosts") else "")
     )
+    # A findings-database report supplies provenance (filters applied, how many
+    # dismissed findings were excluded); keep those next to the normalised meta
+    # without letting a file forge generated_at/version.
+    supplied_meta = data.get("meta")
+    if isinstance(supplied_meta, dict):
+        for key in ("title", "filters", "excluded_triaged", "source"):
+            if supplied_meta.get(key) not in (None, ""):
+                report["meta"][key] = supplied_meta[key]
+        if not report["meta"]["target"] and supplied_meta.get("target"):
+            report["meta"]["target"] = supplied_meta["target"]
 
     if isinstance(scan, dict) and ("hosts" in scan or "ports" in scan):
         report["scan"] = scan
@@ -128,6 +138,9 @@ def _normalise_finding(item: Any) -> dict[str, Any]:
         "tags": item.get("tags") or [],
         "evidence": str(evidence),
         "remediation": str(item.get("remediation") or ""),
+        # provenance: lets a report row be traced back to the findings table
+        "id": item.get("id") or "",
+        "fingerprint": item.get("fingerprint") or "",
     }
 
 

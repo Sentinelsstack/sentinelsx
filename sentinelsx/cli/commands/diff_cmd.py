@@ -175,8 +175,10 @@ def _run_report_diff(args) -> int:
         return 1
 
     if args.json:
-        print_json(diff.stats())
-        return 0
+        payload = diff.stats()
+        payload["gate"] = _gate_report_diff(diff, args.fail_on, quiet=True)
+        print_json(payload)
+        return payload["gate"]["code"]
 
     section(f"Report diff: {old_path} -> {new_path}")
     console.print(f"[dim]targets: {old_path} vs {new_path}[/dim]")
@@ -221,7 +223,48 @@ def _run_report_diff(args) -> int:
         )
     if diff.total_changes() == 0:
         console.print("  [green]no differences detected[/green]")
-    return 0
+    return _gate_report_diff(diff, args.fail_on).get("code", 0)
+
+
+def _gate_report_diff(diff, fail_on: str, quiet: bool = False) -> dict:
+    """Gate a report-diff on new (or escalated) findings; returns a summary.
+
+    Report files do not carry triage state, so unlike the run-diff mode there
+    is nothing to suppress here: a finding that appears in the new report is
+    new for this comparison.
+    """
+    from ...core.findings import SEVERITY_RANK, normalise_severity
+
+    summary: dict = {
+        "fail_on": fail_on,
+        "added": len(diff.added_findings),
+        "escalated": len(diff.changed_findings),
+        "breached": False,
+        "code": 0,
+    }
+    if fail_on == "none":
+        return summary
+    threshold = SEVERITY_RANK[normalise_severity(fail_on)]
+    breaches = [
+        f.get("severity", "info") for f in diff.added_findings
+    ] + [f.get("new_severity", "info") for f in diff.changed_findings]
+    breached = [
+        severity
+        for severity in breaches
+        if SEVERITY_RANK.get(normalise_severity(severity), 0) >= threshold
+    ]
+    summary["breached"] = bool(breached)
+    summary["code"] = 2 if breached else 0
+    if breached and not quiet:
+        console.print(
+            f"[red]fail: {len(breached)} new or escalated finding(s) at or "
+            f"above {fail_on!r}[/red]"
+        )
+    elif not breached and not quiet:
+        console.print(
+            f"  [green]ok[/green] no new or escalated findings at or above {fail_on!r}"
+        )
+    return summary
 
 
 def _print_simple(title: str, values: list) -> None:
