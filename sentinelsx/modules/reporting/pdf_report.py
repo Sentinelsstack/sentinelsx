@@ -151,31 +151,41 @@ def _summary_table(report: dict[str, Any]) -> Table:
 
 
 def _findings_table(findings: list) -> Table:
-    rows = [["Host", "Port", "Finding", "Severity", "CVSS"]]
+    rows = [["Target", "Port", "Finding", "Severity", "CVSS", "Conf."]]
     for f in findings:
         sev = f.get("severity", "info")
+        cvss = f.get("cvss")
+        if cvss is None:
+            cvss_text = "-"
+        else:
+            cvss_text = f"{float(cvss):.1f}"
+            if f.get("cvss_source") == "estimated":
+                cvss_text += "*"
         rows.append(
             [
-                escape(str(f.get("host", ""))),
+                escape(str(f.get("target", ""))),
                 str(f.get("port", "") if f.get("port") else ""),
                 Paragraph(
-                    f"<b>{escape(str(f.get('name', '')))}</b><br/>"
-                    f"{escape(str(f.get('description', '')))}",
+                    f"<b>{escape(str(f.get('title', '')))}</b><br/>"
+                    f"{escape(str(f.get('evidence', '')))}",
                     ParagraphStyle("cell", fontSize=9, leading=11),
                 ),
                 sev,
-                str(f.get("cvss") if f.get("cvss") is not None else ""),
+                cvss_text,
+                escape(str(f.get("confidence", "") or "-")),
             ]
         )
     table = Table(
-        rows, colWidths=[2.6 * cm, 1.4 * cm, 7.6 * cm, 2.2 * cm, 1.6 * cm], repeatRows=1
+        rows,
+        colWidths=[2.6 * cm, 1.2 * cm, 7.0 * cm, 2.0 * cm, 1.4 * cm, 1.6 * cm],
+        repeatRows=1,
     )
     table.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                ("GRID", (0, 0), (-1, 1), 0.5, colors.grey),
                 ("FONTSIZE", (0, 0), (-1, -1), 8),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ]

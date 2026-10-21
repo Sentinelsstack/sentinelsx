@@ -24,13 +24,30 @@ SEVERITIES = ("info", "low", "medium", "high", "critical")
 #: Stable ordering/lookup for severity comparisons.
 SEVERITY_RANK = {name: rank for rank, name in enumerate(SEVERITIES)}
 
-#: Default CVSS estimate used when a module does not supply a real score.
-DEFAULT_CVSS = {
-    "info": 0.0,
-    "low": 3.6,
-    "medium": 6.0,
-    "high": 8.2,
-    "critical": 9.8,
+#: Confidence vocabulary: how sure the detector is.
+CONFIDENCES = ("confirmed", "possible", "low", "medium", "high")
+
+#: Finding workflow states.  ``new`` is the state a detector produces; the
+#: rest track the triage of an engagement.
+STATUSES = (
+    "new",
+    "triaged",
+    "confirmed",
+    "in_remediation",
+    "accepted",
+    "false_positive",
+    "closed",
+)
+
+#: Legal status transitions (used by the CLI and the API).
+STATUS_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "new": ("triaged", "confirmed", "accepted", "false_positive", "closed"),
+    "triaged": ("confirmed", "accepted", "false_positive", "closed"),
+    "confirmed": ("in_remediation", "accepted", "false_positive", "closed"),
+    "in_remediation": ("closed", "accepted"),
+    "accepted": ("closed",),
+    "false_positive": ("new", "closed"),
+    "closed": ("new",),
 }
 
 
@@ -52,7 +69,21 @@ class Finding:
         severity: One of :data:`SEVERITIES` (normalised on construction).
         target: Host, IP or URL the finding applies to.
         port: Network port when applicable (``None`` otherwise).
-        cvss: CVSS base score estimate (defaults from severity when unset).
+        cvss: CVSS v3.1 base score.  ``None`` means *unknown* - the score is
+            never invented from the severity (see :mod:`sentinelsx.core.cvss`).
+        cvss_vector: The vector the score was computed from.
+        cvss_source: ``computed`` (from a vector), ``estimated`` (default
+            vector of the finding class), ``cve`` (published score) or
+            ``none``.
+        confidence: How sure the detector is (``confirmed``/``possible``/...).
+        status: Workflow state (see :data:`STATUSES`).
+        tags: Free-form labels for triage.
+        cwe: CWE identifiers.
+        references: External references (advisories, docs).
+        assignee: Operator responsible for the finding (workflow).
+        first_seen_at: ISO-8601 UTC timestamp of the *first* observation.
+        last_seen_at: ISO-8601 UTC timestamp of the most recent observation.
+        occurrence_count: How often the finding was observed.
         evidence: Raw, self-contained evidence text (banner, header, probe
             output). Secrets (cracked passwords) are deliberately **never**
             written here.
@@ -71,6 +102,17 @@ class Finding:
     target: str = ""
     port: int | None = None
     cvss: float | None = None
+    cvss_vector: str | None = None
+    cvss_source: str = "none"
+    confidence: str = ""
+    status: str = "new"
+    tags: list[str] = field(default_factory=list)
+    cwe: list[str] = field(default_factory=list)
+    references: list[str] = field(default_factory=list)
+    assignee: str | None = None
+    first_seen_at: str = ""
+    last_seen_at: str = ""
+    occurrence_count: int = 1
     evidence: str = ""
     remediation: str = ""
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -79,9 +121,17 @@ class Finding:
 
     def __post_init__(self) -> None:
         self.severity = normalise_severity(self.severity)
-        if self.cvss is None:
-            self.cvss = DEFAULT_CVSS[self.severity]
         self.title = (self.title or "").strip() or "untitled finding"
+        if not self.first_seen_at:
+            self.first_seen_at = self.discovered_at
+        if not self.last_seen_at:
+            self.last_seen_at = self.discovered_at
+        if self.cvss is not None and self.cvss_source == "none":
+            # a score without a stated source: "computed" when a vector was
+            # supplied, otherwise it is an estimate
+            self.cvss_source = "computed" if self.cvss_vector else "estimated"
+        if self.confidence and self.confidence not in CONFIDENCES:
+            self.confidence = "possible"
 
     # -- helpers ------------------------------------------------------------
 
@@ -254,6 +304,81 @@ def load_runs(
     return runs[-int(limit):] if limit else runs
 
 
+def get_finding(finding_id: str) -> Finding | None:
+    """Return the persisted finding with *finding_id* (or ``None``)."""
+    if _database.SessionLocal is None:
+        _database.init_db()
+    session = _database.get_session()
+    try:
+        row = session.get(_database.FindingRecord, str(finding_id))
+        return _row_to_finding(row) if row is not None else None
+    finally:
+        session.close()
+
+
+def apply_triage(
+    finding_ids: Iterable[str],
+    status: str | None = None,
+    add_tags: Iterable[str] = (),
+    remove_tags: Iterable[str] = (),
+    assignee: str | None = None,
+    clear_assignee: bool = False,
+) -> tuple[int, list[str]]:
+    """Update the triage fields of persisted findings.
+
+    Applies a workflow *status* (validated against
+    :data:`STATUS_TRANSITIONS`), tag additions/removals and an assignee to
+    every id in *finding_ids*.  Returns ``(updated_count, errors)`` - unknown
+    ids and illegal transitions are reported per finding instead of aborting
+    the batch, so a script can triage a whole selection.
+
+    Raises:
+        ValueError: when *status* is not a known status.
+    """
+    if status is not None and status not in STATUSES:
+        raise ValueError(
+            f"unknown status '{status}' (expected one of: {', '.join(STATUSES)})"
+        )
+    tags_add = {str(t).strip() for t in add_tags if str(t).strip()}
+    tags_drop = {str(t).strip() for t in remove_tags if str(t).strip()}
+    ids = [str(i) for i in finding_ids]
+    errors: list[str] = []
+    updated = 0
+
+    if _database.SessionLocal is None:
+        _database.init_db()
+    session = _database.get_session()
+    try:
+        for finding_id in ids:
+            row = session.get(_database.FindingRecord, finding_id)
+            if row is None:
+                errors.append(f"{finding_id}: no such finding")
+                continue
+            if status is not None and status != row.status:
+                allowed = STATUS_TRANSITIONS.get(row.status or "new", ())
+                if status not in allowed:
+                    errors.append(
+                        f"{finding_id}: cannot move {row.status!r} -> {status!r} "
+                        f"(allowed: {', '.join(allowed) or 'none'})"
+                    )
+                    continue
+                row.status = status
+            if tags_add or tags_drop:
+                current = {t for t in _decode_list(row.tags)}
+                current |= tags_add
+                current -= tags_drop
+                row.tags = json.dumps(sorted(current))
+            if assignee is not None:
+                row.assignee = assignee or None
+            elif clear_assignee:
+                row.assignee = None
+            updated += 1
+        session.commit()
+    finally:
+        session.close()
+    return updated, errors
+
+
 def load_findings(
     module: str | None = None,
     severity: str | None = None,
@@ -296,6 +421,21 @@ def load_findings(
         session.close()
 
 
+def _decode_list(value: Any) -> list[str]:
+    """Decode a JSON list column into a list of strings."""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    try:
+        loaded = json.loads(str(value))
+    except (json.JSONDecodeError, ValueError):
+        return []
+    if isinstance(loaded, list):
+        return [str(v) for v in loaded]
+    return []
+
+
 def _row_to_finding(row: Any) -> Finding:
     raw: Any = None
     if getattr(row, "raw", ""):
@@ -311,6 +451,25 @@ def _row_to_finding(row: Any) -> Finding:
         target=row.target,
         port=row.port,
         cvss=row.cvss,
+        cvss_vector=getattr(row, "cvss_vector", None),
+        cvss_source=getattr(row, "cvss_source", "none") or "none",
+        confidence=getattr(row, "confidence", "") or "",
+        status=getattr(row, "status", "new") or "new",
+        tags=_decode_list(getattr(row, "tags", "")),
+        cwe=_decode_list(getattr(row, "cwe", "")),
+        references=_decode_list(getattr(row, "references", "")),
+        first_seen_at=(
+            row.first_seen_at.isoformat()
+            if getattr(row, "first_seen_at", None)
+            else ""
+        ),
+        last_seen_at=(
+            row.last_seen_at.isoformat()
+            if getattr(row, "last_seen_at", None)
+            else ""
+        ),
+        occurrence_count=int(getattr(row, "occurrence_count", 1) or 1),
+        assignee=getattr(row, "assignee", None),
         evidence=row.evidence or "",
         remediation=row.remediation or "",
         id=row.id,

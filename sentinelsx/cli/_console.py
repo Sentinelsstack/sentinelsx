@@ -1,11 +1,19 @@
-"""Shared rich console helpers for the SentinelsX CLI."""
+"""Shared rich console helpers for the CLI.
+
+Output routing uses a :class:`contextvars.ContextVar` sink instead of
+``contextlib.redirect_stdout``: redirecting ``sys.stdout`` is *process
+global*, so two concurrent jobs (the web console runs several) would write
+into each other's buffers.  A context variable is per-thread/per-task, so
+each job keeps its own output.
+"""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from contextvars import ContextVar, Token
+from typing import Any, Protocol, TextIO, cast
 
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -18,8 +26,84 @@ from rich.progress import (
 )
 from rich.table import Table
 
+
+class OutputSink(Protocol):
+    """Minimal file-like target for console output."""
+
+    def write(self, text: str) -> int: ...
+
+    def flush(self) -> None: ...
+
+
+#: Per-context output sink (``None`` = the real stdout).
+_output_sink: ContextVar[OutputSink | None] = ContextVar(
+    "sentinelsx_output_sink", default=None
+)
+
+#: The console used when no sink is installed.
+_default_console = Console()
+
+
+class _ConsoleProxy:
+    """A console that resolves its target per call.
+
+    Behaves like a :class:`rich.console.Console` but writes to the sink
+    installed for the current context (thread/task), so concurrent jobs never
+    mix their output.
+    """
+
+    def __init__(self) -> None:
+        self._sink_consoles: dict[int, tuple[OutputSink, Console]] = {}
+
+    def _console(self) -> Console:
+        sink = _output_sink.get()
+        if sink is None:
+            return _default_console
+        key = id(sink)
+        entry = self._sink_consoles.get(key)
+        if entry is None or entry[0] is not sink:
+            entry = (sink, Console(file=cast(TextIO, sink), no_color=True))
+            self._sink_consoles[key] = entry
+        return entry[1]
+
+    def print(self, *args: Any, **kwargs: Any) -> None:
+        """Print to the current context's sink."""
+        self._console().print(*args, **kwargs)
+
+    def print_json(self, *args: Any, **kwargs: Any) -> None:
+        """Print JSON to the current context's sink."""
+        self._console().print_json(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        # Any other Console API (status, rule, ...) resolves per call too.
+        return getattr(self._console(), name)
+
+
 #: Shared console used by every command (honours the global --verbose flag).
-console = Console()
+console = _ConsoleProxy()
+
+
+def set_output_sink(sink: OutputSink | None) -> Token:
+    """Install *sink* as the output target for the current context.
+
+    Returns the token needed by :func:`reset_output_sink`.
+    """
+    return _output_sink.set(sink)
+
+
+def reset_output_sink(token: Token) -> None:
+    """Restore the previous output sink."""
+    _output_sink.reset(token)
+
+
+@contextmanager
+def output_sink(sink: OutputSink | None) -> Iterator[None]:
+    """Context manager that routes console output into *sink*."""
+    token = set_output_sink(sink)
+    try:
+        yield
+    finally:
+        reset_output_sink(token)
 
 #: Product banner rendered on the main CLI.
 BANNER = r"""
@@ -63,7 +147,7 @@ def status(message: str):
     """Context manager for a transient spinner while work runs."""
     from rich.status import Status
 
-    return Status(message, console=console)
+    return Status(message, console=console._console())
 
 
 @contextmanager
@@ -75,7 +159,7 @@ def progress(total: int, description: str) -> Iterator[Progress]:
         BarColumn(bar_width=40),
         TextColumn("{task.completed}/{task.total}"),
         TimeElapsedColumn(),
-        console=console,
+        console=console._console(),
     ) as bar:
         bar.add_task(description, total=total)
         yield bar

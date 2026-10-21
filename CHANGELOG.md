@@ -8,6 +8,12 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Report findings were unreadable**: the HTML/PDF tables read only the
+  defensive dialect (`name`, `host`, `description`), so a canonical finding
+  (scan/webapp) rendered with blank target and title columns.
+- **Concurrent web-console jobs mixed their output**: the job runner swapped
+  the process-global `sys.stdout`, so two overlapping jobs interleaved (and
+  lost) their output; output now routes through a per-context sink.
 - **Scope containment bug**: a CIDR *target* was reduced to its base IP, so a
   scope including `10.0.0.0/25` authorised a scan of `10.0.0.0/16` (65 536
   hosts instead of 128). Ranges are now only authorised when they are fully
@@ -65,7 +71,38 @@ All notable changes to SentinelsX are documented here. The format is based on
 - The signed engagement is enforced from the same object that was verified
   (no file re-read in between).
 
+### Changed
+
+- **`DEFAULT_CVSS` is gone**: findings used to get a severity-derived score
+  (a missing `Referrer-Policy` header was reported as "CVSS 8.2"). A score is
+  now only present when it can be computed from a vector, and the source is
+  recorded. Consumers that read `finding.cvss` must handle `None`.
+
 ### Added
+
+- **Findings model v2** (schema v4, migrated in place): findings now carry a
+  real **CVSS v3.1** score computed from a vector (`core/cvss.py`, verified
+  against the FIRST specification examples), the vector itself and its source
+  (`computed` / `estimated` / `cve` / `none`), the detector's **confidence**,
+  a triage **status** with legal transitions, **tags**, **CWE** ids,
+  **references**, **first/last seen** timestamps, an **occurrence counter**
+  and an **assignee**. A finding is never given an invented score any more:
+  a missing score renders as `-`, and an estimated one is marked as such in
+  the HTML/PDF reports.
+- **`sentinelsx findings` triage**: `--id UUID` (repeatable) or `--all` with
+  the existing filters, plus `--set-status`, `--add-tag`, `--remove-tag`,
+  `--assign` and `--unassign`. Illegal transitions are refused per finding
+  (`closed -> triaged` ...), exit code 2 for a missing selection or an
+  unknown status, 1 when nothing was updated. New filters: `--status`,
+  `--confidence`, `--tag`.
+- **Per-context CLI output routing**: the console resolves its output sink
+  per thread/task (`ContextVar`) instead of swapping the process-global
+  `sys.stdout`, so two concurrent web-console jobs can no longer write into
+  each other's buffers.
+- **Reports speak the canonical finding shape**: the HTML and PDF generators
+  now normalise every input dialect (canonical `Finding`, defensive
+  `name`/`host`, raw web-module dicts) instead of rendering blank columns for
+  canonical findings, and show target, confidence and status.
 
 - **NoSQL injection detection** in the webapp scanner (new
   `modules/web/nosql_scan.py`): MongoDB-style operator injection

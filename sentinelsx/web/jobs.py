@@ -22,11 +22,6 @@ import time
 import uuid
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import (
-    AbstractContextManager,
-    redirect_stderr,
-    redirect_stdout,
-)
 from typing import Any
 
 #: Worker pool size - heavy scans and listener sessions should not pile up.
@@ -212,27 +207,28 @@ def run_cli_job(job: Job) -> int:
 
 
 class _capturing:
-    """Context manager that routes stdout/stderr into a job's output buffer."""
+    """Context manager that routes the CLI output into a job's buffer.
+
+    The console writes into a per-context sink (a ``ContextVar``), so two
+    concurrent jobs never share ``sys.stdout`` and cannot mix their output.
+    """
 
     def __init__(self, job: Job) -> None:
         self.job = job
-        self._stdout_ctx: AbstractContextManager[Any] | None = None
-        self._stderr_ctx: AbstractContextManager[Any] | None = None
+        self._token: Any = None
 
     def __enter__(self) -> _capturing:
-        writer = _JobWriter(self.job)
-        self._stdout_ctx = redirect_stdout(writer)
-        self._stderr_ctx = redirect_stderr(writer)
-        self._stdout_ctx.__enter__()
-        self._stderr_ctx.__enter__()
+        from ..cli._console import set_output_sink
+
+        self._token = set_output_sink(_JobWriter(self.job))
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
-        # exit in reverse order (stderr was entered last)
-        if self._stderr_ctx is not None:
-            self._stderr_ctx.__exit__(*exc_info)
-        if self._stdout_ctx is not None:
-            self._stdout_ctx.__exit__(*exc_info)
+        from ..cli._console import reset_output_sink
+
+        if self._token is not None:
+            reset_output_sink(self._token)
+            self._token = None
 
 
 class _JobWriter:

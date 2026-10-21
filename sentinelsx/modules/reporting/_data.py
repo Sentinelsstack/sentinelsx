@@ -57,9 +57,12 @@ def normalize(data: str | dict | Any) -> dict[str, Any]:
 
     if isinstance(scan, dict) and ("hosts" in scan or "ports" in scan):
         report["scan"] = scan
-    report["findings"] = list(
-        data.get("findings") or (data.get("assessment") or {}).get("findings", [])
-    )
+    report["findings"] = [
+        _normalise_finding(item)
+        for item in (
+            data.get("findings") or (data.get("assessment") or {}).get("findings", [])
+        )
+    ]
     report["hardening"] = list(
         data.get("hardening") or (data.get("hardening") or {}).get("checks", []) or []
     )
@@ -80,6 +83,52 @@ def normalize(data: str | dict | Any) -> dict[str, Any]:
         report["topology"] = graph
         report["topology_mermaid"] = to_mermaid(graph)
     return report
+
+
+def _normalise_finding(item: Any) -> dict[str, Any]:
+    """Bring a finding into the canonical report shape.
+
+    The report layer is fed by several dialects: the canonical
+    :class:`~sentinelsx.core.findings.Finding` (``title``/``target``/...), the
+    defensive dialect (``name``/``host``/``description``) and the raw web
+    module dicts (``type``/``url``/``evidence``).  Everything is mapped onto
+    one shape so the templates never render an empty column.
+    """
+    if not isinstance(item, dict):
+        return {"severity": "info", "title": str(item)}
+    title = (
+        item.get("title")
+        or item.get("name")
+        or item.get("type")
+        or item.get("finding")
+        or "untitled finding"
+    )
+    target = item.get("target") or item.get("host") or item.get("url") or ""
+    evidence = (
+        item.get("evidence")
+        or item.get("description")
+        or item.get("details")
+        or ""
+    )
+    cvss = item.get("cvss")
+    if not isinstance(cvss, (int, float)):
+        cvss = None
+    return {
+        "severity": str(item.get("severity", "info")).lower(),
+        "title": str(title),
+        "target": str(target),
+        "port": item.get("port") if isinstance(item.get("port"), int) else None,
+        "cvss": float(cvss) if cvss is not None else None,
+        "cvss_vector": item.get("cvss_vector") or "",
+        "cvss_source": item.get("cvss_source") or "none",
+        "confidence": item.get("confidence") or "",
+        "status": item.get("status") or "new",
+        "module": item.get("module") or "",
+        "category": item.get("category") or "",
+        "tags": item.get("tags") or [],
+        "evidence": str(evidence),
+        "remediation": str(item.get("remediation") or ""),
+    }
 
 
 def _load(data: Any) -> Any:

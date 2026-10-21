@@ -117,18 +117,23 @@ _TEMPLATE = Template(r"""<!DOCTYPE html>
   <div class="card">
     <h2>Vulnerability Findings</h2>
     <table>
-      <tr><th>Host</th><th>Port</th><th>Vulnerability</th><th>Severity</th><th>CVSS</th><th>Remediation</th></tr>
+      <tr><th>Target</th><th>Port</th><th>Finding</th><th>Severity</th><th>CVSS</th><th>Confidence</th><th>Status</th><th>Remediation</th></tr>
       {% for f in report.findings %}
       <tr>
-        <td>{{ f.host or '' }}</td>
+        <td>{{ f.target or '' }}</td>
         <td>{{ f.port if f.port else '' }}</td>
-        <td>{{ f.name }}<br><small>{{ f.description }}</small></td>
+        <td>{{ f.title }}<br><small>{{ f.evidence }}</small></td>
         <td><span class="badge" style="background: {{ colours.get(f.severity, '#64748b') }}">{{ f.severity }}</span></td>
-        <td>{{ f.cvss if f.cvss is not none else '' }}</td>
+        <td>{% if f.cvss is not none %}{{ '%.1f' % f.cvss }}{% if f.cvss_source == 'estimated' %} *{% endif %}{% else %}-{% endif %}</td>
+        <td>{{ f.confidence or '-' }}</td>
+        <td>{{ f.status or 'new' }}</td>
         <td><small>{{ f.remediation }}</small></td>
       </tr>
       {% endfor %}
     </table>
+    {% if report.findings | selectattr('cvss_source', 'equalto', 'estimated') | list %}
+    <p><small>* estimated from the default CVSS v3.1 vector of the finding class (not a measurement).</small></p>
+    {% endif %}
   </div>
   {% else %}
   <div class="card"><h2>Vulnerability Findings</h2><p>No findings recorded.</p></div>

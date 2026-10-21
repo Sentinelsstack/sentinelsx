@@ -35,16 +35,31 @@ def test_severity_normalisation() -> None:
 
 
 def test_finding_defaults_and_cvss() -> None:
+    """A finding never gets an invented CVSS score (that was a lie)."""
     finding = F.Finding(module="webapp", category="web-vuln", title="  x  ")
     assert finding.severity == "info"
-    assert finding.cvss == F.DEFAULT_CVSS["info"]
+    assert finding.cvss is None
+    assert finding.cvss_source == "none"
     assert finding.title == "x"
     assert finding.port is None
+    assert finding.status == "new"
+    assert finding.confidence == ""
     critical = F.Finding(
         module="webapp", category="web-vuln", title="y", severity="CRITICAL"
     )
     assert critical.severity == "critical"
-    assert critical.cvss == F.DEFAULT_CVSS["critical"]
+    assert critical.cvss is None
+    # an explicit score is kept and marked as computed
+    scored = F.Finding(
+        module="webapp",
+        category="web-vuln",
+        title="z",
+        severity="critical",
+        cvss=9.8,
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    )
+    assert scored.cvss == 9.8
+    assert scored.cvss_source == "computed"
 
 
 def test_fingerprint_stability() -> None:

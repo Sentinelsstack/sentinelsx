@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from .cvss import score_finding
 from .findings import (
     SEVERITIES,
     SEVERITY_RANK,
@@ -220,6 +221,9 @@ def from_webapp(result: dict[str, Any]) -> list[Finding]:
         evidence = _truncate(item.get("evidence", ""))
         if param:
             evidence = f"param={param} {evidence}".strip()
+        # A real CVSS vector per finding class (never a score made up from
+        # the severity) and the detector's own confidence.
+        score, vector, source = score_finding(ftype)
         findings.append(
             Finding(
                 module="webapp",
@@ -227,6 +231,10 @@ def from_webapp(result: dict[str, Any]) -> list[Finding]:
                 title=_WEB_TITLES.get(ftype, ftype.replace("_", " ").title()),
                 severity=severity,
                 target=url,
+                cvss=score,
+                cvss_vector=vector,
+                cvss_source=source,
+                confidence=str(item.get("confidence", "")),
                 evidence=evidence,
                 remediation=_WEB_REMEDIATION.get(ftype, ""),
                 raw=item,

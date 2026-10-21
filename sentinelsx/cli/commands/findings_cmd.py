@@ -7,8 +7,16 @@ table (network scans persist automatically; ``webapp``, ``recon``,
 
 from __future__ import annotations
 
-from ...core.findings import SEVERITIES, Finding, load_findings, summarize
-from .._console import console, error, print_json, print_table, section
+from ...core.findings import (
+    CONFIDENCES,
+    SEVERITIES,
+    STATUSES,
+    Finding,
+    apply_triage,
+    load_findings,
+    summarize,
+)
+from .._console import console, error, print_json, print_table, section, success, warn
 
 
 def add_parser(subparsers) -> None:
@@ -37,14 +45,111 @@ def add_parser(subparsers) -> None:
     parser.add_argument("--target", help="only findings whose target starts with")
     parser.add_argument("--category", help="only findings of this category")
     parser.add_argument(
+        "--status",
+        choices=STATUSES,
+        help="only findings in this workflow state",
+    )
+    parser.add_argument(
+        "--confidence",
+        choices=CONFIDENCES,
+        help="only findings with this detector confidence",
+    )
+    parser.add_argument("--tag", help="only findings carrying this tag")
+    parser.add_argument(
         "--limit", type=int, default=100, metavar="N", help="max rows (default 100)"
     )
     parser.add_argument("--json", action="store_true", help="print raw JSON output")
+    # -- triage (mutations) --------------------------------------------------
+    triage = parser.add_argument_group("triage")
+    triage.add_argument(
+        "--id",
+        action="append",
+        metavar="UUID",
+        help="target this finding for the triage actions (repeatable)",
+    )
+    triage.add_argument(
+        "--all",
+        action="store_true",
+        help="apply the triage actions to every finding matching the filters",
+    )
+    triage.add_argument("--set-status", choices=STATUSES, metavar="STATUS")
+    triage.add_argument(
+        "--add-tag", action="append", default=[], metavar="TAG", help="repeatable"
+    )
+    triage.add_argument(
+        "--remove-tag", action="append", default=[], metavar="TAG", help="repeatable"
+    )
+    triage.add_argument("--assign", metavar="OPERATOR")
+    triage.add_argument(
+        "--unassign", action="store_true", help="clear the assignee"
+    )
     parser.set_defaults(func=run)
+
+
+def _triage(args) -> int:
+    """Apply a triage mutation and return the exit code."""
+    ids = list(getattr(args, "id", None) or [])
+    if not ids and not getattr(args, "all", False):
+        error("triage actions need --id <uuid> (repeatable) or --all")
+        return 2
+    if not ids:
+        # resolve the filter selection into explicit ids first (a mutation
+        # must never silently cover more rows than the operator saw)
+        try:
+            selected = load_findings(
+                module=args.module,
+                severity=args.severity,
+                target=args.target,
+                category=args.category,
+                limit=None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            error(f"could not query findings: {exc}")
+            return 1
+        if args.status:
+            selected = [f for f in selected if f.status == args.status]
+        if args.confidence:
+            selected = [f for f in selected if f.confidence == args.confidence]
+        if args.tag:
+            selected = [f for f in selected if args.tag in (f.tags or [])]
+        ids = [f.id for f in selected]
+        if not ids:
+            error("no findings match the filters")
+            return 1
+    try:
+        updated, errors = apply_triage(
+            ids,
+            status=getattr(args, "set_status", None),
+            add_tags=getattr(args, "add_tag", None) or [],
+            remove_tags=getattr(args, "remove_tag", None) or [],
+            assignee=getattr(args, "assign", None),
+            clear_assignee=bool(getattr(args, "unassign", False)),
+        )
+    except ValueError as exc:
+        error(str(exc))
+        return 2
+    except Exception as exc:  # noqa: BLE001
+        error(f"could not update findings: {exc}")
+        return 1
+    for message in errors:
+        warn(message)
+    success(f"triaged {updated} finding(s)")
+    return 0 if updated else 1
 
 
 def run(args) -> int:
     """Execute the findings command. Returns exit code."""
+    if any(
+        (
+            getattr(args, "set_status", None),
+            getattr(args, "add_tag", None),
+            getattr(args, "remove_tag", None),
+            getattr(args, "assign", None),
+            getattr(args, "unassign", False),
+        )
+    ):
+        return _triage(args)
+
     try:
         findings = load_findings(
             module=args.module,
@@ -56,6 +161,18 @@ def run(args) -> int:
     except Exception as exc:  # noqa: BLE001 - surface DB errors
         error(f"could not query findings: {exc}")
         return 1
+
+    # workflow filters are applied in memory (the table stores them as columns
+    # but a status filter must not change the "newest first" ordering)
+    status = getattr(args, "status", None)
+    if status:
+        findings = [f for f in findings if f.status == status]
+    confidence = getattr(args, "confidence", None)
+    if confidence:
+        findings = [f for f in findings if f.confidence == confidence]
+    tag = getattr(args, "tag", None)
+    if tag:
+        findings = [f for f in findings if tag in (f.tags or [])]
 
     if args.json:
         print_json([f.to_dict() for f in findings])
@@ -78,10 +195,12 @@ def _print_table(findings: list[Finding]) -> None:
         )
         return
     print_table(
-        ["Severity", "Module", "Target", "Port", "Finding"],
+        ["Severity", "CVSS", "Status", "Module", "Target", "Port", "Finding"],
         [
             (
                 f.severity.upper(),
+                f"{f.cvss:.1f}" if f.cvss is not None else "-",
+                f.status or "-",
                 f.module,
                 f.target or "-",
                 f.port if f.port is not None else "-",

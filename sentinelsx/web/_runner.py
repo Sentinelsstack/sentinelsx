@@ -7,7 +7,6 @@ commands may be invoked.
 from __future__ import annotations
 
 import io
-from contextlib import redirect_stderr, redirect_stdout
 from typing import Any
 
 #: Commands the GUI is allowed to execute (admin deliberately excluded).
@@ -27,13 +26,19 @@ ALLOWED_COMMANDS = frozenset(
 
 
 def run_cli_args(argv: list[str]) -> tuple[int, str]:
-    """Run the CLI with *argv* and return ``(exit_code, combined_output)``."""
+    """Run the CLI with *argv* and return ``(exit_code, combined_output)``.
+
+    The console output is routed through a per-context sink, so a
+    synchronous request never captures (or is captured by) the output of a
+    concurrently running background job.
+    """
+    from ..cli._console import output_sink
     from ..cli.main import main
 
     out_buf, err_buf = io.StringIO(), io.StringIO()
     code = 0
     try:
-        with redirect_stdout(out_buf), redirect_stderr(err_buf):
+        with output_sink(out_buf):
             result = main(argv)
             if result is not None:
                 code = int(result)

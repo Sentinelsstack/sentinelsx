@@ -81,7 +81,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -130,6 +130,57 @@ def _migration_v2_v3(conn: Any) -> None:
 
 
 _MIGRATIONS[2] = _migration_v2_v3
+
+
+def _migration_v3_v4(conn: Any) -> None:
+    """v3 -> v4: engagement model on findings (real CVSS, status, tags, ...).
+
+    Adds the columns the findings spine needs for triage: a CVSS vector and
+    its source, the detector confidence, the workflow status, tags, CWE and
+    references, first/last seen plus the occurrence counter, and an assignee.
+    """
+    from sqlalchemy import inspect as _sql_inspect
+
+    inspector = _sql_inspect(conn)
+    if not inspector.has_table("findings"):
+        return  # fresh table created by create_all already has the columns
+    existing = {c["name"] for c in inspector.get_columns("findings")}
+    new_columns = {
+        "cvss_vector": "VARCHAR(128)",
+        "cvss_source": "VARCHAR(16) DEFAULT 'none'",
+        "confidence": "VARCHAR(16) DEFAULT ''",
+        "status": "VARCHAR(16) DEFAULT 'new'",
+        "tags": "TEXT DEFAULT ''",
+        "cwe": "TEXT DEFAULT ''",
+        "references": "TEXT DEFAULT ''",
+        "first_seen_at": "DATETIME",
+        "last_seen_at": "DATETIME",
+        "occurrence_count": "INTEGER DEFAULT 1",
+        "assignee": "VARCHAR(64)",
+    }
+    for name, ddl in new_columns.items():
+        if name in existing:
+            continue
+        # ``references`` is a SQL keyword: quote the identifier explicitly
+        conn.execute(
+            sqlalchemy_text(f'ALTER TABLE findings ADD COLUMN "{name}" {ddl}')
+        )
+    # existing rows inherit the discovery timestamp as their first sighting
+    conn.execute(
+        sqlalchemy_text(
+            "UPDATE findings SET first_seen_at = discovered_at "
+            "WHERE first_seen_at IS NULL"
+        )
+    )
+    conn.execute(
+        sqlalchemy_text(
+            "UPDATE findings SET last_seen_at = discovered_at "
+            "WHERE last_seen_at IS NULL"
+        )
+    )
+
+
+_MIGRATIONS[3] = _migration_v3_v4
 
 
 def _apply_migrations(engine: Any) -> None:
@@ -355,6 +406,18 @@ class FindingRecord(Base):
     fingerprint = Column(String(64), nullable=False, index=True)
     raw = Column(Text, nullable=False, default="")  # JSON of module-specific data
     run_id = Column(Integer, nullable=True, index=True)  # scans.id for scan findings
+    # -- v4: engagement model -------------------------------------------------
+    cvss_vector = Column(String(128), nullable=True)
+    cvss_source = Column(String(16), nullable=False, default="none")
+    confidence = Column(String(16), nullable=False, default="")
+    status = Column(String(16), nullable=False, default="new", index=True)
+    tags = Column(Text, nullable=False, default="")  # JSON list
+    cwe = Column(Text, nullable=False, default="")  # JSON list
+    references = Column(Text, nullable=False, default="")  # JSON list
+    first_seen_at = Column(DateTime, nullable=True)
+    last_seen_at = Column(DateTime, nullable=True, index=True)
+    occurrence_count = Column(Integer, nullable=False, default=1)
+    assignee = Column(String(64), nullable=True)
 
     @classmethod
     def from_finding(
@@ -373,6 +436,17 @@ class FindingRecord(Base):
                 discovered = datetime.fromisoformat(discovered)
             except ValueError:  # pragma: no cover - defensive
                 discovered = _utcnow()
+
+        def _stamp(value: Any) -> Any:
+            if not value:
+                return discovered
+            if isinstance(value, datetime):
+                return value
+            try:
+                return datetime.fromisoformat(str(value))
+            except ValueError:  # pragma: no cover - defensive
+                return discovered
+
         raw = finding.raw
         if raw and not isinstance(raw, str):
             raw = _encode_json(raw)
@@ -391,6 +465,17 @@ class FindingRecord(Base):
             fingerprint=finding.fingerprint,
             raw=raw or "",
             run_id=run_id,
+            cvss_vector=getattr(finding, "cvss_vector", None),
+            cvss_source=getattr(finding, "cvss_source", "none") or "none",
+            confidence=getattr(finding, "confidence", "") or "",
+            status=getattr(finding, "status", "new") or "new",
+            tags=_encode_json(list(getattr(finding, "tags", []) or [])),
+            cwe=_encode_json(list(getattr(finding, "cwe", []) or [])),
+            references=_encode_json(list(getattr(finding, "references", []) or [])),
+            first_seen_at=_stamp(getattr(finding, "first_seen_at", "")),
+            last_seen_at=_stamp(getattr(finding, "last_seen_at", "")),
+            occurrence_count=int(getattr(finding, "occurrence_count", 1) or 1),
+            assignee=getattr(finding, "assignee", None),
         )
 
 
