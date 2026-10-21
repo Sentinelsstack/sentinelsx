@@ -120,6 +120,14 @@ def run(args) -> int:
         from ...core.finding_map import persist_results
 
         saved = persist_results("webapp", result)
+        if saved < 0:
+            from ...core.findings import last_persistence_error
+
+            warn(
+                "could not persist the findings: "
+                + (last_persistence_error() or "unknown error")
+            )
+            return 1
         console.print(f"[dim]{saved} finding(s) saved to the findings table[/dim]")
 
     if args.json:

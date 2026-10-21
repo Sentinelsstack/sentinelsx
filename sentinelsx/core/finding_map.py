@@ -477,8 +477,11 @@ def last_mapping_error() -> str | None:
 
 
 def persist_results(module: str, result: dict[str, Any], persist: bool = True) -> int:
-    """Map + persist findings for *result*. Returns the stored count (0 on
-    error or when ``persist`` is falsy)."""
+    """Map + persist findings for *result*. Returns the stored count.
+
+    ``0`` means "nothing to store", ``-1`` means "the write failed" (see
+    :func:`sentinelsx.core.findings.last_persistence_error`).
+    """
     if not persist:
         return 0
     findings = results_to_findings(module, result)

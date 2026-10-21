@@ -44,6 +44,10 @@ All notable changes to SentinelsX are documented here. The format is based on
   exit in a frozen build) and could be pointed at the plugin directory
   (arbitrary code execution through the plugin loader). Payloads now go to
   the writable runtime directory and protected directories are refused.
+- **A failed findings write looked like "0 findings found"**: `save_findings`
+  swallowed every database error and returned 0, so a locked/full database was
+  indistinguishable from a clean target. It now returns -1 with a reason, and
+  the commands warn and exit non-zero.
 - **The test suite wrote into the developer's runtime state** (findings
   table, vault, signing keys, audit chain). The suite now runs against a
   temporary `SENTINELSX_DATA_DIR`.

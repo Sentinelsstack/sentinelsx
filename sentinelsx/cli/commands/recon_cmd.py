@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ...modules.recon import Recon
-from .._console import console, error, print_json, section
+from .._console import console, error, print_json, section, warn
 from .._errors import exit_code_for
 
 
@@ -110,7 +110,15 @@ def run(args) -> int:
     if getattr(args, "save", False):
         from ...core.finding_map import persist_results
 
-        persist_results("recon", result)
+        saved = persist_results("recon", result)
+        if saved < 0:
+            from ...core.findings import last_persistence_error
+
+            warn(
+                "could not persist the findings: "
+                + (last_persistence_error() or "unknown error")
+            )
+            return 1
 
     if args.json:
         print_json(result)

@@ -169,7 +169,14 @@ def _run_correlation(args, raw: dict, target: str) -> int:
                 title=f"{len(findings)} possible finding(s) (offline map)",
             )
     if not args.no_persist:
-        save_findings(findings, run_id=latest_run_id(target))
+        saved = save_findings(findings, run_id=latest_run_id(target))
+        if saved < 0:
+            from ...core.findings import last_persistence_error
+
+            warn(
+                "could not persist the findings: "
+                + (last_persistence_error() or "unknown error")
+            )
     return len(findings)
 
 

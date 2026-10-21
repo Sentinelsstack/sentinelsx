@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...modules.defensive import DefensiveManager
-from .._console import error, print_json, print_table, section
+from .._console import error, print_json, print_table, section, warn
 
 
 def add_parser(subparsers) -> None:
@@ -78,7 +78,15 @@ def run(args) -> int:
     if getattr(args, "save", False) and args.action == "assess":
         from ...core.finding_map import persist_results
 
-        persist_results("defensive", result)
+        saved = persist_results("defensive", result)
+        if saved < 0:
+            from ...core.findings import last_persistence_error
+
+            warn(
+                "could not persist the findings: "
+                + (last_persistence_error() or "unknown error")
+            )
+            return 1
 
     if args.json:
         print_json(result)

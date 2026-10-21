@@ -179,15 +179,23 @@ def dedupe(findings: Iterable[Finding]) -> list[Finding]:
 
 # -- persistence ---------------------------------------------------------------
 
+#: Reason of the most recent failed :func:`save_findings` call.
+_LAST_PERSIST_ERROR: str | None = None
+
 
 def save_findings(findings: Iterable[Finding], run_id: int | None = None) -> int:
     """Persist findings into the ``findings`` table. Returns rows written.
 
     *run_id* records the producing run (e.g. ``scans.id``) so consecutive
     runs of a target can be diffed later. Never raises: a findings regression
-    should not take down a running scan/CLI command. Callers that need strict
-    semantics can assert on the count.
+    should not take down a running scan/CLI command.
+
+    A *failure* returns ``-1`` (not ``0``) so callers can tell "nothing to
+    save" from "the database refused the write" - the reason is available via
+    :func:`last_persistence_error`.
     """
+    global _LAST_PERSIST_ERROR
+    _LAST_PERSIST_ERROR = None
     try:
         if _database.SessionLocal is None:
             _database.init_db()
@@ -201,8 +209,14 @@ def save_findings(findings: Iterable[Finding], run_id: int | None = None) -> int
             return count
         finally:
             session.close()
-    except Exception:  # noqa: BLE001 - persistence must never abort the tool
-        return 0
+    except Exception as exc:  # noqa: BLE001 - persistence must never abort the tool
+        _LAST_PERSIST_ERROR = f"{type(exc).__name__}: {exc}"
+        return -1
+
+
+def last_persistence_error() -> str | None:
+    """Return the reason of the last failed :func:`save_findings` call."""
+    return _LAST_PERSIST_ERROR
 
 
 def load_runs(

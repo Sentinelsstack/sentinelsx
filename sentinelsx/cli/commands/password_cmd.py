@@ -10,7 +10,7 @@ import argparse
 from pathlib import Path
 
 from ...modules.password import PasswordManager
-from .._console import console, error, print_json, print_table, section
+from .._console import console, error, print_json, print_table, section, warn
 from .._errors import exit_code_for
 
 
@@ -220,7 +220,15 @@ def crack_cmd(args) -> int:
         if getattr(args, "save", False) and result.get("found"):
             from ...core.finding_map import persist_results
 
-            persist_results("password", {**result, "algorithm": algorithm})
+            saved = persist_results("password", {**result, "algorithm": algorithm})
+            if saved < 0:
+                from ...core.findings import last_persistence_error
+
+                warn(
+                    "could not persist the findings: "
+                    + (last_persistence_error() or "unknown error")
+                )
+                return 1
         if args.json:
             print_json(result)
             return 0
@@ -273,7 +281,15 @@ def brute_cmd(args) -> int:
     if getattr(args, "save", False):
         from ...core.finding_map import persist_results
 
-        persist_results("password", result)
+        saved = persist_results("password", result)
+        if saved < 0:
+            from ...core.findings import last_persistence_error
+
+            warn(
+                "could not persist the findings: "
+                + (last_persistence_error() or "unknown error")
+            )
+            return 1
 
     if args.json:
         print_json(result)
