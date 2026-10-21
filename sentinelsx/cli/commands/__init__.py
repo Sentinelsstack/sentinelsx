@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import (
     admin_cmd,
     ci_cmd,
+    config_cmd,
     defensive_cmd,
     diff_cmd,
     exploit_cmd,
@@ -44,6 +45,7 @@ COMMANDS = {
     "findings": findings_cmd,
     "diff": diff_cmd,
     "ci": ci_cmd,
+    "config": config_cmd,
     "scope": scope_cmd,
     "admin": admin_cmd,
     "web": web_cmd,

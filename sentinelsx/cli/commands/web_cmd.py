@@ -19,10 +19,15 @@ def add_parser(subparsers) -> None:
         ),
     )
     parser.add_argument(
-        "--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)"
+        "--host",
+        default=None,
+        help="bind address (default: web.host from the configuration, or 127.0.0.1)",
     )
     parser.add_argument(
-        "--port", type=int, default=5000, help="bind port (default: 5000)"
+        "--port",
+        type=int,
+        default=None,
+        help="bind port (default: web.port from the configuration, or 5000)",
     )
     parser.add_argument(
         "--no-browser", action="store_true", help="do not open a browser tab"
@@ -64,10 +69,15 @@ def run(args) -> int:
 
         error("--tls-cert and --tls-key must be given together")
         return 1
+    from ...core.config import Config
+
+    cfg = Config()
+    host = args.host if args.host is not None else str(cfg.get("web.host", "127.0.0.1"))
+    port = args.port if args.port is not None else int(cfg.get("web.port", 5000))
     try:
         run_web(
-            host=args.host,
-            port=args.port,
+            host=host,
+            port=port,
             open_browser=not args.no_browser,
             auth=args.auth,
             admin_password=args.admin_password,

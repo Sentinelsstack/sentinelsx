@@ -58,3 +58,8 @@ defensive:
 
 reporting:
   output_dir: "reports"
+
+web:
+  # Local web console bind address/port used when --host/--port are omitted.
+  host: "127.0.0.1"
+  port: 5000

@@ -584,6 +584,23 @@ def build() -> Path:
             ["sentinelsx topology --input scan.json --format dot --output topo.dot"],
         ),
         cmd_ref(
+            "config",
+            "Inspect, validate and trace the layered configuration (defaults, installed file, user file, project sentinelsx.yaml, SENTINELSX__a__b environment overrides, --config PATH).",
+            "sentinelsx config [show|sources|check|path] [--key DOTTED.KEY] [--json]",
+            [
+                ["show", "Effective values after the merge"],
+                ["sources", "Which layer supplied how many keys"],
+                ["check", "Validate types and report unknown keys (exit 1 on errors)"],
+                ["path", "Files/layers that would be read"],
+                ["--key K", "Print a single setting (exit 1 when unset)"],
+            ],
+            [
+                "sentinelsx config check\n"
+                "sentinelsx config show --key network.scan.max_workers\n"
+                "sentinelsx config sources --json"
+            ],
+        ),
+        cmd_ref(
             "plugins",
             "List plugins and their event subscriptions (plugin API v2: PLUGIN_META + setup(api); events after_scan/after_recon/after_webapp/after_password/after_defensive).",
             "sentinelsx plugins [--dir PATH] [--json] [--check]",

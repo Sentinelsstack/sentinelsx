@@ -80,6 +80,17 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Layered configuration** (`core/config.py`, `sentinelsx config`): settings
+  merge from built-in documented defaults, the installed
+  `config/settings.yaml`, the user settings file, a project `sentinelsx.yaml`
+  (or `.sentinelsx.yaml`) in the current directory, `SENTINELSX__a__b`
+  environment overrides (YAML values, case-insensitive) and an explicit
+  `--config PATH` - each layer overrides the previous one, nested tables are
+  deep-merged, and every layer is traced in `config sources`. `config check`
+  validates types against a schema and reports unknown keys as warnings
+  (exit 1 on errors); a malformed file is reported without breaking the run.
+  `--config` now merges instead of replacing the defaults, and `web --host/
+  --port` fall back to `web.host`/`web.port`.
 - **Plugin API v2** (`core/plugins.py`): plugins now declare `api_version`
   (v1 plugins keep loading unchanged; a plugin requiring a newer API is
   refused with a clear error instead of failing mysteriously). New
