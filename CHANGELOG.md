@@ -110,6 +110,19 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Findings dashboard**: `GET /api/v1/findings/summary` returns `total`,
+  `dismissed` and per-severity/status/module/confidence counts for the same
+  filters as the listing; `/findings` renders them as clickable chips (a chip
+  applies that filter to the table).
+- **Audit viewer**: `/audit` (operator/admin) lists the newest audit events
+  with action/user filters and a live HMAC-chain verdict; viewers get 403.
+  `GET /api/v1/audit` exposes the same entries plus the `verify` object
+  (`ok`, `message`, `entries`).
+- **Retention**: `sentinelsx admin prune --older-than DAYS [--target PREFIX]
+  [--only-dismissed] [--vacuum] [--json]` removes findings last seen before
+  the cutoff (falling back to `discovered_at` for legacy rows). It is a dry
+  run unless `--yes` is given, and real deletions append a `findings.prune`
+  audit event with the count, cutoff, scope and actor.
 - **Finding detail view**: `/findings/<id>` shows the full record (evidence,
   remediation, references, CWE, CVSS vector/source, raw module data) plus a
   triage form and the audited triage timeline for that finding. Titles in the

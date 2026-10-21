@@ -636,20 +636,22 @@ def build() -> Path:
         ),
         cmd_ref(
             "admin",
-            "User, secrets and audit administration (not exposed through the web console).",
-            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit",
+            "User, secrets, audit and retention administration (the console's /audit page is read-only).",
+            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit | prune",
             [
                 ["create-user", "Create admin/operator/viewer accounts"],
                 ["init-vault --master-password ...", "Create the encrypted secrets vault"],
                 ["generate-keys", "Write JWT/audit signing keys into the vault"],
                 ["rotate-audit-key", "Archive the chain and its key, start a fresh chain"],
                 ["verify-audit [--log P] [--key-file P]", "Verify an HMAC chain (exit 1 when tampered)"],
+                ["prune --older-than DAYS", "Retention: delete findings older than DAYS (dry run unless --yes)"],
             ],
             [
                 "sentinelsx admin init-vault --master-password 'change-me-now'\n"
                 "sentinelsx admin generate-keys --master-password 'change-me-now'\n"
                 "sentinelsx admin create-user --username bob --password 'S3cure!Pass' --role viewer\n"
                 "sentinelsx admin rotate-audit-key   # after a key exposure\n"
+                "sentinelsx admin prune --older-than 90 --yes --vacuum\n"
                 "sentinelsx admin verify-audit --json"
             ],
             note="viewer accounts may only run password/transform commands; see section 4.4.",
@@ -734,7 +736,9 @@ def build() -> Path:
             "responses carry <i>total</i>, <i>count</i>, <i>offset</i> and an <i>X-Total-Count</i> header, and pages walk "
             "from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font> "
             "(detail, <font name='Courier'>/history</font> for the triage timeline, <font name='Courier'>/triage</font> "
-            "to change it), <font name='Courier'>/api/v1/findings/export</font> (csv/jsonl/sarif downloads) and "
+            "to change it), <font name='Courier'>/api/v1/findings/export</font> (csv/jsonl/sarif downloads), "
+            "<font name='Courier'>/api/v1/findings/summary</font> (severity/status/module/confidence counts for the same "
+            "filters), <font name='Courier'>/api/v1/audit</font> (operator/admin audit trail + chain verdict) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
             "<font name='Courier'>/api/v1/jobs/&lt;id&gt;/stream</font> is a Server-Sent Events feed: it replays the "
             "captured output as <i>event: output</i> frames, sends <i>event: status</i> on every state change and "
@@ -778,6 +782,46 @@ def build() -> Path:
             "  -d '{\"status\": \"confirmed\", \"add_tags\": [\"verified\"]}'\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/findings/<id>/history'\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/findings/export?format=sarif&severity=high' -o findings.sarif"
+        ),
+    ]
+
+    # ------------------------------------------------- 4.8 dashboard + audit
+    story += [
+        h2("4.8 Dashboard, audit trail and retention"),
+        p(
+            "The findings page opens with <b>dashboard chips</b>: how many findings exist per severity and per workflow "
+            "state, with the dismissed (false_positive/accepted/closed) total called out separately. Each chip is a "
+            "link that applies that filter to the table, so an operator can go from the corpus overview to the critical "
+            "queue in one click. Programmatic clients get the same numbers from "
+            "<font name='Courier'>GET /api/v1/findings/summary</font>, which accepts every list filter "
+            "(module, severity, target, category, status, confidence, tag) and returns "
+            "<i>total</i>, <i>dismissed</i>, <i>by_severity</i>, <i>by_status</i>, <i>by_module</i> and "
+            "<i>by_confidence</i> (zero buckets are omitted)."
+        ),
+        p(
+            "The <font name='Courier'>/audit</font> page turns the HMAC chain into an operator view: a green banner shows "
+            "how many entries were verified (or the exact broken line), and the table lists the newest events with "
+            "timestamp, actor, action, details and source address. Filter by action or user and cap the page at 1-500 "
+            "rows. <font name='Courier'>/api/v1/audit</font> returns the same data as JSON with a "
+            "<i>verify</i> object (<i>ok</i>, <i>message</i>, <i>entries</i>). Audit history is restricted to "
+            "operators and admins; viewers receive 403 even though the rest of the read API stays open to them. When the "
+            "console runs without --auth, the local user is trusted like everywhere else."
+        ),
+        p(
+            "Old observations accumulate. <font name='Courier'>sentinelsx admin prune</font> removes findings whose "
+            "last_seen_at (falling back to discovered_at for legacy rows) is older than the cutoff. It is a "
+            "<b>dry run by default</b> and only deletes with <font name='Courier'>--yes</font>; scope it with "
+            "<font name='Courier'>--target PREFIX</font> or <font name='Courier'>--only-dismissed</font>, and add "
+            "<font name='Courier'>--vacuum</font> to reclaim the SQLite file afterwards. Real deletions append a "
+            "<i>findings.prune</i> audit event with the count, cutoff, prefix and actor, so retention itself is "
+            "accountable."
+        ),
+        code(
+            "sentinelsx admin prune --older-than 90                    # dry run: what would go\n"
+            "sentinelsx admin prune --older-than 90 --target legacy --yes\n"
+            "sentinelsx admin prune --older-than 30 --only-dismissed --yes --vacuum --json\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/findings/summary?severity=high'\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/audit?action=findings.triage&limit=20'"
         ),
     ]
 
