@@ -514,6 +514,7 @@ def build() -> Path:
                 ["--status S / --confidence C / --tag T", "Workflow filters (new..closed, confirmed/possible, label)"],
                 ["--target PREFIX", "Filter by target prefix"],
                 ["--limit N / --json", "Row cap / raw JSON"],
+                ["--export PATH / --format FMT", "Write the selection as jsonl (full records) or csv (stable columns)"],
                 ["--id UUID | --all", "Selection for the triage actions below"],
                 ["--set-status S", "Move the selection through the legal transitions"],
                 ["--add-tag T / --remove-tag T", "Label findings (repeatable)"],
@@ -523,7 +524,8 @@ def build() -> Path:
                 "sentinelsx findings --summary\n"
                 "sentinelsx findings --severity high --module scan --limit 20\n"
                 "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli\n"
-                "sentinelsx findings --all --target 10.0.0.5 --assign alice"
+                "sentinelsx findings --all --target 10.0.0.5 --assign alice\n"
+                "sentinelsx findings --status confirmed --export audit.csv --format csv"
             ],
         ),
         cmd_ref(
@@ -534,6 +536,7 @@ def build() -> Path:
                 ["--target T", "Run-diff: new/resolved findings between the last two runs"],
                 ["--old A.json --new B.json", "Report-diff: hosts/ports gained/lost, findings NEW/RESOLVED/CHANGED"],
                 ["--fail-on SEV", "CI gating: exit 2 when a NEW finding reaches this severity"],
+                ["--include-triaged", "Also gate on findings an operator already triaged away"],
                 ["--json", "Machine-readable output"],
             ],
             [
@@ -548,6 +551,7 @@ def build() -> Path:
             [
                 ["--module M", "adapter: auto,scan,webapp,defensive,recon,password"],
                 ["--fail-on SEV", "Threshold to fail (exit 1); default high"],
+                ["--respect-triage", "Exclude findings whose persisted fingerprint was triaged away"],
                 ["--format FMT", "table, json or sarif (SARIF 2.1.0 needs --output)"],
                 ["--output PATH", "Write formatted output to a file"],
             ],
@@ -623,18 +627,21 @@ def build() -> Path:
         ),
         cmd_ref(
             "admin",
-            "User and secrets administration (not exposed through the web console).",
-            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys",
+            "User, secrets and audit administration (not exposed through the web console).",
+            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit",
             [
                 ["create-user", "Create admin/operator/viewer accounts"],
                 ["init-vault --master-password ...", "Create the encrypted secrets vault"],
                 ["generate-keys", "Write JWT/audit signing keys into the vault"],
+                ["rotate-audit-key", "Archive the chain and its key, start a fresh chain"],
+                ["verify-audit [--log P] [--key-file P]", "Verify an HMAC chain (exit 1 when tampered)"],
             ],
             [
                 "sentinelsx admin init-vault --master-password 'change-me-now'\n"
                 "sentinelsx admin generate-keys --master-password 'change-me-now'\n"
                 "sentinelsx admin create-user --username bob --password 'S3cure!Pass' --role viewer\n"
-                "sentinelsx admin rotate-audit-key   # after a key exposure"
+                "sentinelsx admin rotate-audit-key   # after a key exposure\n"
+                "sentinelsx admin verify-audit --json"
             ],
             note="viewer accounts may only run password/transform commands; see section 4.4.",
         ),
@@ -764,7 +771,11 @@ def build() -> Path:
         p(
             "Every security-relevant event (logins, scans, plugin messages, handler sessions) is appended to a "
             "<b>HMAC-chained log</b>: each entry carries the HMAC of the previous one, so deletion, reordering or editing "
-            "any line breaks the chain and is caught by the built-in verifier."
+            "any line breaks the chain and is caught by the built-in verifier. "
+            "Run <font name='Courier'>sentinelsx admin verify-audit</font> to prove it (exit 1 and the offending line "
+            "when tampered with; <font name='Courier'>--json</font> for pipelines). Rotating the key archives both the "
+            "chain and the key that signed it, so an old log stays verifiable with "
+            "<font name='Courier'>--log archive --key-file key.bak</font>."
         ),
         h2("5.4 Secrets hygiene"),
         *bullets(
@@ -805,6 +816,14 @@ def build() -> Path:
         p(
             "In the REPL, the same session becomes: type each line after <font name='Courier'>sx&gt;</font>, and pipe "
             "<font name='Courier'>--json</font> outputs into your own tooling."
+        ),
+        p(
+            "Continuous mode is triage-aware: <font name='Courier'>ci --respect-triage</font> drops findings whose "
+            "fingerprint an operator already marked false_positive/accepted/closed, and "
+            "<font name='Courier'>diff --fail-on</font> suppresses them by default ("
+            "<font name='Courier'>--include-triaged</font> to opt out) - a decided issue never re-fails a pipeline. "
+            "SARIF output only advertises <i>security-severity</i> when a finding carries a real CVSS score; triaged "
+            "findings are emitted as SARIF suppressions instead of fresh alerts."
         ),
     ]
 

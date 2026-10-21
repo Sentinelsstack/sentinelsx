@@ -8,6 +8,31 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Duplicate observations inflated every count**: one run could persist the
+  same issue several times (same fingerprint), so summaries, diffs and
+  dashboards counted it twice. `save_findings` now merges identical
+  fingerprints *within a call* - worst severity, union of tags/references,
+  newest `last_seen_at`, `occurrence_count` records how many observations were
+  folded in. Rows from different runs are still kept separately for diffing.
+- **Triaged findings re-failed CI pipelines**: `ci` gated on every mapped
+  finding and `diff --fail-on` on every new one, including issues an operator
+  had already marked `false_positive`/`accepted`/`closed`. `ci
+  --respect-triage` and run-mode `diff` now suppress them by fingerprint
+  (`diff --include-triaged` opts out); re-observing an issue in a later run
+  does not resurrect it, and re-opening it does.
+- **SARIF advertised invented severity values**: `security-severity` carried
+  a 0-100 severity-derived percentage (GitHub expects a 0-10 CVSS score).
+  It is now only emitted from a real CVSS (worst score per rule); severity,
+  confidence, triage state, CWE and tags travel in `properties`, `helpUri`
+  comes from the finding's first reference, and triaged findings are exported
+  as SARIF suppressions instead of fresh alerts.
+- **Key rotation destroyed the key of the archived chain**, so an old audit
+  log could never be verified again. Rotation now archives the old key next
+  to the log (`audit_hmac.key.<stamp>.bak`).
+- **Malformed audit lines crashed forensic reading**: `read_entries()` now
+  skips unparsable lines (verify still reports the corruption) instead of
+  raising.
+
 - **Report findings were unreadable**: the HTML/PDF tables read only the
   defensive dialect (`name`, `host`, `description`), so a canonical finding
   (scan/webapp) rendered with blank target and title columns.
@@ -82,6 +107,16 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Findings export and audit verification**: `findings --export PATH
+  --format jsonl|csv` writes the current selection (stable CSV columns,
+  joined list fields) for spreadsheets and downstream tooling, and `admin
+  verify-audit [--log P] [--key-file P] [--json]` proves an audit chain
+  (exit 1 plus the offending line when tampered with) including archived
+  chains after a key rotation.
+- **Schema v5 indexes**: composite indexes on `findings(target, module,
+  status)`, `findings(fingerprint, discovered_at)` and `findings(severity,
+  status)` for run diffing, triage lookups, metrics and the JSON API; the
+  migration is idempotent and also runs on fresh databases.
 - **Web console operations**: `/healthz` (liveness/readiness: status, version,
   uptime, database, job counters), `/metrics` (Prometheus text: job
   started/finished/failed/cancelled/running counters, findings by severity and
