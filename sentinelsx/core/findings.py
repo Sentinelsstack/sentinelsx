@@ -510,6 +510,8 @@ def apply_triage(
     remove_tags: Iterable[str] = (),
     assignee: str | None = None,
     clear_assignee: bool = False,
+    actor: str = "cli",
+    ip: str = "127.0.0.1",
 ) -> tuple[int, list[str]]:
     """Update the triage fields of persisted findings.
 
@@ -518,6 +520,11 @@ def apply_triage(
     every id in *finding_ids*.  Returns ``(updated_count, errors)`` - unknown
     ids and illegal transitions are reported per finding instead of aborting
     the batch, so a script can triage a whole selection.
+
+    Every effective change is written to the audit log as
+    ``findings.triage`` (actor, finding id, old -> new status, tag/assignee
+    changes).  Auditing is best effort: an unwritable log never blocks the
+    mutation.
 
     Raises:
         ValueError: when *status* is not a known status.
@@ -531,6 +538,7 @@ def apply_triage(
     ids = [str(i) for i in finding_ids]
     errors: list[str] = []
     updated = 0
+    audit_events: list[tuple[str, str]] = []
 
     if _database.SessionLocal is None:
         _database.init_db()
@@ -541,6 +549,8 @@ def apply_triage(
             if row is None:
                 errors.append(f"{finding_id}: no such finding")
                 continue
+            old_status = row.status or "new"
+            changes: list[str] = []
             if status is not None and status != row.status:
                 allowed = STATUS_TRANSITIONS.get(row.status or "new", ())
                 if status not in allowed:
@@ -550,20 +560,49 @@ def apply_triage(
                     )
                     continue
                 row.status = status
+                changes.append(f"status {old_status}->{status}")
             if tags_add or tags_drop:
                 current = {t for t in _decode_list(row.tags)}
+                before = set(current)
                 current |= tags_add
                 current -= tags_drop
                 row.tags = json.dumps(sorted(current))
+                added = sorted(current - before)
+                removed = sorted(before - current)
+                if added:
+                    changes.append("tags +" + ",".join(added))
+                if removed:
+                    changes.append("tags -" + ",".join(removed))
             if assignee is not None:
                 row.assignee = assignee or None
+                changes.append(f"assignee {assignee or '-'}")
             elif clear_assignee:
                 row.assignee = None
+                changes.append("assignee -")
             updated += 1
+            if changes:
+                audit_events.append((finding_id, "; ".join(changes)))
         session.commit()
     finally:
         session.close()
+    for finding_id, detail in audit_events:
+        _audit_triage(actor, finding_id, detail, ip)
     return updated, errors
+
+
+def _audit_triage(actor: str, finding_id: str, detail: str, ip: str) -> None:
+    """Append one ``findings.triage`` audit event (never raises)."""
+    try:
+        from .audit import log_event
+
+        log_event(
+            user=actor or "unknown",
+            action="findings.triage",
+            details=f"{finding_id}: {detail}",
+            ip=ip,
+        )
+    except Exception:  # noqa: BLE001 - auditing must never block a triage
+        return
 
 
 def _apply_filters(

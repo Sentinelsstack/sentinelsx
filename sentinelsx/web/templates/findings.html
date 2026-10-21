@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelX Findings</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">findings</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab active" href="{{ url_for('findings_page') }}">findings</a>
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  {% if page_error %}
+  <div class="panel"><p class="warn">Could not query findings: {{ page_error }}</p></div>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Findings</h2>
+    <form class="findings-toolbar" method="get" action="{{ url_for('findings_page') }}">
+      <div class="field">
+        <label for="f-severity">severity</label>
+        <select id="f-severity" name="severity">
+          <option value="">any</option>
+          {% for value in severities %}
+          <option value="{{ value }}" {% if filters.severity == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-status">status</label>
+        <select id="f-status" name="status">
+          <option value="">any</option>
+          {% for value in statuses %}
+          <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-module">module</label>
+        <input id="f-module" type="text" name="module" value="{{ filters.module or '' }}" placeholder="webapp">
+      </div>
+      <div class="field">
+        <label for="f-target">target</label>
+        <input id="f-target" type="text" name="target" value="{{ filters.target or '' }}" placeholder="host or URL prefix">
+      </div>
+      <div class="field">
+        <label for="f-tag">tag</label>
+        <input id="f-tag" type="text" name="tag" value="{{ filters.tag or '' }}" placeholder="owasp">
+      </div>
+      <button class="run-btn" type="submit">filter</button>
+      <a class="mini" href="{{ url_for('findings_page') }}">reset</a>
+    </form>
+    <p class="muted">
+      {{ total }} finding(s) match &mdash;
+      {% if findings %}showing {{ offset + 1 }}&ndash;{{ offset + findings|length }}{% else %}nothing to show{% endif %}.
+      {% if not can_triage %}<span class="muted-notice">Read-only: your role cannot triage.</span>{% endif %}
+    </p>
+  </section>
+
+  <section class="panel">
+    {% if findings %}
+    <table class="finding-table">
+      <thead>
+        <tr>
+          <th>severity</th>
+          <th>finding</th>
+          <th>target</th>
+          <th>module</th>
+          <th>status</th>
+          <th>cvss</th>
+          <th>tags</th>
+          <th>assignee</th>
+          {% if can_triage %}<th>triage</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in findings %}
+        <tr data-id="{{ f.get('id', '') }}">
+          <td><span class="badge sev-{{ f.get('severity', 'info') }}">{{ f.get('severity', 'info') }}</span></td>
+          <td>
+            <strong>{{ f.get('title', 'untitled') }}</strong>
+            {% if f.get('confidence') %}<div class="muted">{{ f.get('confidence') }} confidence</div>{% endif %}
+          </td>
+          <td class="mono">{{ f.get('target', '') }}</td>
+          <td>{{ f.get('module', '') }}</td>
+          <td>{{ f.get('status', 'new') }}</td>
+          <td>
+            {% if f.get('cvss') is not none %}
+            <span class="mono">{{ '%.1f'|format(f.get('cvss')) }}</span>
+            <div class="muted">{{ f.get('cvss_source', '') }}</div>
+            {% else %}<span class="muted">&mdash;</span>{% endif %}
+          </td>
+          <td>{% for tag in f.get('tags') or [] %}<span class="tag-chip">{{ tag }}</span>{% endfor %}</td>
+          <td>{{ f.get('assignee') or '' }}</td>
+          {% if can_triage %}
+          <td class="triage-cell">
+            <select class="triage-status" aria-label="new status">
+              {% for value in statuses %}
+              <option value="{{ value }}" {% if f.get('status') == value %}selected{% endif %}>{{ value }}</option>
+              {% endfor %}
+            </select>
+            <button class="mini triage-apply" type="button">apply</button>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No findings match these filters.</p>
+    {% endif %}
+
+    <div class="pager">
+      {% if has_prev %}
+      <a class="tab" href="{{ url_for('findings_page', offset=prev_offset, **query) }}">&larr; newer</a>
+      {% endif %}
+      {% if has_next %}
+      <a class="tab" href="{{ url_for('findings_page', offset=next_offset, **query) }}">older &rarr;</a>
+      {% endif %}
+    </div>
+  </section>
+</main>
+
+<footer>Authorized use only. Triage actions are written to the audit log.</footer>
+
+{% if can_triage %}
+<script>
+(function () {
+  function csrfToken() {
+    var match = document.cookie.match(/(?:^|;\s*)sx_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+  function say(row, text, bad) {
+    var box = row.querySelector(".triage-note");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "triage-note muted";
+      row.querySelector(".triage-cell").appendChild(box);
+    }
+    box.textContent = text;
+    box.classList.toggle("warn", !!bad);
+  }
+  document.querySelectorAll("button.triage-apply").forEach(function (btn) {
+    btn.addEventListener("click", async function () {
+      var row = btn.closest("tr");
+      var id = row.getAttribute("data-id");
+      var status = row.querySelector("select.triage-status").value;
+      btn.disabled = true;
+      try {
+        var res = await fetch("/api/v1/findings/" + encodeURIComponent(id) + "/triage", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-SX-CSRF": csrfToken()},
+          body: JSON.stringify({status: status})
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          say(row, data.error || ("triage failed (" + res.status + ")"), true);
+        } else {
+          say(row, "saved: " + status, false);
+        }
+      } catch (err) {
+        say(row, "triage failed: " + err, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>

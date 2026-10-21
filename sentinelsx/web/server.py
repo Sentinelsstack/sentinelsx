@@ -367,6 +367,10 @@ def create_app(auth: Any = None) -> Flask:
         """Authenticated role name for this request (None = auth disabled)."""
         return getattr(g, "sx_role", None) if auth is not None else None
 
+    def _actor() -> str:
+        """Audit actor for this request (the signed-in user, else ``web``)."""
+        return getattr(g, "sx_username", None) or "web"
+
     # -- operations --------------------------------------------------------
 
     @app.get("/healthz")
@@ -507,6 +511,89 @@ def create_app(auth: Any = None) -> Flask:
             return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
         return jsonify({"api": API_VERSION, "finding": finding.to_dict()})
 
+    @app.post("/api/v1/findings/<finding_id>/triage")
+    def api_v1_triage(finding_id: str) -> Any:
+        """Triage one finding (operator/admin): status, tags and assignee.
+
+        Status changes are validated against the workflow transitions, the
+        change is audit-logged as ``findings.triage`` and the updated finding
+        is returned.  An illegal transition is a 409; an unknown status or a
+        malformed payload is a 400.
+        """
+        from ..core.findings import STATUSES, apply_triage, get_finding
+
+        if get_finding(finding_id) is None:
+            return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
+        body = request.get_json(silent=True) or {}
+        status = body.get("status")
+        add_tags = body.get("add_tags") or []
+        remove_tags = body.get("remove_tags") or []
+        assignee = body.get("assignee")
+        clear_assignee = bool(body.get("clear_assignee", False))
+        if status is not None and status not in STATUSES:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": (
+                            f"unknown status '{status}' (expected one of: "
+                            f"{', '.join(STATUSES)})"
+                        ),
+                    }
+                ),
+                400,
+            )
+        for name, value in (("add_tags", add_tags), ("remove_tags", remove_tags)):
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in value
+            ):
+                return jsonify({"error": f"{name} must be a list of strings"}), 400
+        if assignee is not None and not isinstance(assignee, str):
+            return jsonify({"error": "assignee must be a string"}), 400
+        if (
+            status is None
+            and not add_tags
+            and not remove_tags
+            and assignee is None
+            and not clear_assignee
+        ):
+            return jsonify({"error": "nothing to change"}), 400
+        try:
+            updated, errors = apply_triage(
+                [finding_id],
+                status=status,
+                add_tags=add_tags,
+                remove_tags=remove_tags,
+                assignee=assignee,
+                clear_assignee=clear_assignee,
+                actor=_actor(),
+                ip=request.remote_addr or "127.0.0.1",
+            )
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        if not updated:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": errors[0] if errors else "nothing was updated",
+                        "details": errors,
+                    }
+                ),
+                409,
+            )
+        updated_finding = get_finding(finding_id)
+        if updated_finding is None:  # pragma: no cover - deleted concurrently
+            return jsonify({"api": API_VERSION, "error": "finding disappeared"}), 404
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "updated": updated,
+                "warnings": errors,
+                "finding": updated_finding.to_dict(),
+            }
+        )
+
     @app.get("/api/v1/jobs")
     def api_v1_jobs() -> Any:
         """Versioned alias of the job list."""
@@ -589,6 +676,67 @@ def create_app(auth: Any = None) -> Flask:
                 "Cache-Control": "no-cache",
                 "X-Accel-Buffering": "no",
             },
+        )
+
+    @app.get("/findings")
+    def findings_page() -> Any:
+        """Browser view of the findings table with filters and paging.
+
+        Read-only for viewers; operators/admins get per-row triage controls
+        that call the JSON API.  The page is server-rendered so it works
+        without JavaScript for browsing.
+        """
+        from ..core.findings import (
+            SEVERITIES,
+            STATUSES,
+            count_findings,
+            load_findings,
+        )
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "25"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            limit, offset = 25, 0
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        filters = {
+            "severity": args.get("severity") or None,
+            "status": args.get("status") or None,
+            "module": args.get("module") or None,
+            "target": args.get("target") or None,
+            "tag": args.get("tag") or None,
+        }
+        page_error = ""
+        try:
+            findings = load_findings(**filters, limit=limit, offset=offset)
+            total = count_findings(**filters)
+        except Exception as exc:  # noqa: BLE001 - render the page with an error
+            findings, total = [], 0
+            page_error = f"{type(exc).__name__}: {exc}"
+        query: dict[str, Any] = {
+            key: value for key, value in filters.items() if value
+        }
+        query["limit"] = limit
+        return render_template(
+            "findings.html",
+            findings=[finding.to_dict() for finding in findings],
+            total=total,
+            offset=offset,
+            limit=limit,
+            filters=filters,
+            query=query,
+            severities=SEVERITIES,
+            statuses=STATUSES,
+            can_triage=_role() in (None, "admin", "operator"),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+            prev_offset=max(0, offset - limit),
+            next_offset=offset + limit,
+            has_prev=offset > 0,
+            has_next=offset + limit < total,
+            page_error=page_error,
         )
 
     @app.get("/")

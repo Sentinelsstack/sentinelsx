@@ -15,6 +15,7 @@
   </div>
   <nav id="tabs">
     {% for name in forms %}<button class="tab" data-cmd="{{ name }}">{{ name }}</button>{% endfor %}
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
   </nav>
   {% if auth_role %}
   <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">

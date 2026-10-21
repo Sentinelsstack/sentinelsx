@@ -200,4 +200,69 @@ footer {
   padding: 18px;
 }
 
+/* -- findings browser -- */
+
+main.wide { max-width: 1240px; }
+
+.findings-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 14px 0 6px;
+}
+.findings-toolbar .field { flex: 1 1 130px; }
+.findings-toolbar .run-btn { padding: 9px 18px; }
+.findings-toolbar .mini { float: none; align-self: center; }
+
+.finding-table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+.finding-table th {
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.finding-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.finding-table tr:hover td { background: #1f6feb14; }
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.badge.sev-info { color: var(--muted); }
+.badge.sev-low { color: #79c0ff; border-color: #1f6feb; }
+.badge.sev-medium { color: var(--yellow); border-color: var(--yellow); }
+.badge.sev-high { color: #ffa657; border-color: #db6d28; }
+.badge.sev-critical { color: #fff; background: #8e1519; border-color: var(--red); }
+
+.tag-chip {
+  display: inline-block;
+  margin: 1px 3px 1px 0;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.mono { font-family: Consolas, "Courier New", monospace; font-size: 0.82rem; }
+
+.triage-cell { min-width: 190px; }
+.triage-cell select { padding: 4px 6px; font-size: 0.8rem; }
+.triage-cell .mini { float: none; margin-left: 4px; }
+.triage-note { margin-top: 4px; }
+
+.pager { display: flex; gap: 10px; margin-top: 14px; }
+.pager .tab { text-decoration: none; font-size: 0.85rem; padding: 6px 12px; }
+
 @media (max-width: 700px) { .tool-form { grid-template-columns: 1fr; } }

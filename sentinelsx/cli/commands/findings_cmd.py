@@ -7,6 +7,8 @@ table (network scans persist automatically; ``webapp``, ``recon``,
 
 from __future__ import annotations
 
+import os
+
 from ...core.findings import (
     CONFIDENCES,
     SEVERITIES,
@@ -135,6 +137,7 @@ def _triage(args) -> int:
             remove_tags=getattr(args, "remove_tag", None) or [],
             assignee=getattr(args, "assign", None),
             clear_assignee=bool(getattr(args, "unassign", False)),
+            actor=os.environ.get("USERNAME") or os.environ.get("USER") or "cli",
         )
     except ValueError as exc:
         error(str(exc))

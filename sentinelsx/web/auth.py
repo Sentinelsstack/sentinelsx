@@ -44,6 +44,7 @@ _OPERATOR_PREFIXES = (
     "/api/sessions",      # bind-shell connects
     "/api/session/",      # interactive command runs / session close
     "/api/jobs/",         # job cancel
+    "/api/v1/findings/",  # triage mutations (reads stay open to viewers)
 )
 
 #: Methods considered CSRF-relevant (cookies ride along on any of them).
