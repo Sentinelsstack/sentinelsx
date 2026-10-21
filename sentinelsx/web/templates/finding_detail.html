@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Finding</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">finding</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  <section class="panel">
+    <p class="muted"><a class="finding-link" href="{{ url_for('findings_page') }}">&larr; back to findings</a></p>
+    <h2>{{ finding.get('title', 'untitled') }}</h2>
+    <p>
+      <span class="badge sev-{{ finding.get('severity', 'info') }}">{{ finding.get('severity', 'info') }}</span>
+      <span class="badge">{{ finding.get('status', 'new') }}</span>
+      {% if finding.get('confidence') %}<span class="badge">{{ finding.get('confidence') }} confidence</span>{% endif %}
+      {% for tag in finding.get('tags') or [] %}<span class="tag-chip">{{ tag }}</span>{% endfor %}
+    </p>
+
+    <dl class="detail-grid">
+      <dt>target</dt><dd class="mono">{{ finding.get('target', '') }}{% if finding.get('port') %}:{{ finding.get('port') }}{% endif %}</dd>
+      <dt>module</dt><dd>{{ finding.get('module', '') }} / {{ finding.get('category', '') }}</dd>
+      <dt>cvss</dt>
+      <dd>
+        {% if finding.get('cvss') is not none %}
+        <strong>{{ '%.1f'|format(finding.get('cvss')) }}</strong>
+        <span class="muted">({{ finding.get('cvss_source', 'unknown source') }})</span>
+        <div class="mono muted">{{ finding.get('cvss_vector', '') }}</div>
+        {% else %}<span class="muted">&mdash; no score</span>{% endif %}
+      </dd>
+      <dt>first / last seen</dt>
+      <dd class="mono">{{ finding.get('first_seen_at', '') }}<br>{{ finding.get('last_seen_at', '') }}</dd>
+      <dt>occurrences</dt><dd>{{ finding.get('occurrence_count', 1) }}</dd>
+      <dt>assignee</dt><dd>{{ finding.get('assignee') or '—' }}</dd>
+      <dt>fingerprint</dt><dd class="mono">{{ finding.get('fingerprint', '') }}</dd>
+      <dt>finding id</dt><dd class="mono">{{ finding.get('id', '') }}</dd>
+    </dl>
+
+    {% if finding.get('evidence') %}
+    <h3>Evidence</h3>
+    <pre class="evidence">{{ finding.get('evidence') }}</pre>
+    {% endif %}
+
+    {% if finding.get('remediation') %}
+    <h3>Remediation</h3>
+    <p>{{ finding.get('remediation') }}</p>
+    {% endif %}
+
+    {% if finding.get('references') %}
+    <h3>References</h3>
+    <ul class="reference-list">
+      {% for ref in finding.get('references') %}
+      <li><a href="{{ ref }}" target="_blank" rel="noopener noreferrer">{{ ref }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if finding.get('cwe') %}
+    <h3>CWE</h3>
+    <p class="mono">{{ finding.get('cwe')|join(', ') }}</p>
+    {% endif %}
+
+    <details class="raw-block">
+      <summary>raw module data</summary>
+      <pre class="evidence">{{ finding.get('raw') }}</pre>
+    </details>
+  </section>
+
+  {% if can_triage %}
+  <section class="panel">
+    <h2>Triage</h2>
+    <form id="triage-form" class="triage-detail-form">
+      <div class="field">
+        <label for="triage-status">status</label>
+        <select id="triage-status">
+          {% for value in statuses %}
+          <option value="{{ value }}" {% if finding.get('status') == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="triage-tags">add tags</label>
+        <input id="triage-tags" type="text" placeholder="comma, separated">
+      </div>
+      <div class="field">
+        <label for="triage-assignee">assignee</label>
+        <input id="triage-assignee" type="text" placeholder="operator">
+      </div>
+      <button class="run-btn" type="submit">apply</button>
+    </form>
+    <p class="muted" id="triage-note">Changes follow the workflow transitions and are written to the audit log.</p>
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Triage history</h2>
+    {% if history %}
+    <table class="finding-table">
+      <thead><tr><th>when</th><th>who</th><th>change</th><th>from</th></tr></thead>
+      <tbody>
+        {% for event in history %}
+        <tr>
+          <td class="mono">{{ event.timestamp }}</td>
+          <td>{{ event.user }}</td>
+          <td>{{ event.details }}</td>
+          <td class="mono muted">{{ event.ip }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No triage changes recorded for this finding yet.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. Triage actions are written to the audit log.</footer>
+
+{% if can_triage %}
+<script>
+(function () {
+  function csrfToken() {
+    var match = document.cookie.match(/(?:^|;\s*)sx_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+  var form = document.getElementById("triage-form");
+  var note = document.getElementById("triage-note");
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var payload = {};
+    var status = document.getElementById("triage-status").value;
+    var tags = document.getElementById("triage-tags").value
+      .split(",").map(function (item) { return item.trim(); })
+      .filter(function (item) { return item.length > 0; });
+    var assignee = document.getElementById("triage-assignee").value.trim();
+    if (status) { payload.status = status; }
+    if (tags.length) { payload.add_tags = tags; }
+    if (assignee) { payload.assignee = assignee; }
+    if (!Object.keys(payload).length && !status) {
+      note.textContent = "nothing to change";
+      note.classList.add("warn");
+      return;
+    }
+    try {
+      var res = await fetch(
+        "/api/v1/findings/" + encodeURIComponent({{ finding.get('id', '')|tojson }}) + "/triage",
+        {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-SX-CSRF": csrfToken()},
+          body: JSON.stringify(payload)
+        }
+      );
+      var data = await res.json();
+      if (!res.ok) {
+        note.textContent = data.error || ("triage failed (" + res.status + ")");
+        note.classList.add("warn");
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      note.textContent = "triage failed: " + err;
+      note.classList.add("warn");
+    }
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>

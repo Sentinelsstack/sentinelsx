@@ -64,6 +64,10 @@
       </div>
       <button class="run-btn" type="submit">filter</button>
       <a class="mini" href="{{ url_for('findings_page') }}">reset</a>
+      <span class="muted">export:</span>
+      {% for fmt in ['csv', 'jsonl', 'sarif'] %}
+      <a class="mini" href="{{ url_for('api_v1_findings_export', format=fmt, **export_query) }}">{{ fmt }}</a>
+      {% endfor %}
     </form>
     <p class="muted">
       {{ total }} finding(s) match &mdash;
@@ -93,7 +97,7 @@
         <tr data-id="{{ f.get('id', '') }}">
           <td><span class="badge sev-{{ f.get('severity', 'info') }}">{{ f.get('severity', 'info') }}</span></td>
           <td>
-            <strong>{{ f.get('title', 'untitled') }}</strong>
+            <a class="finding-link" href="{{ url_for('finding_detail', finding_id=f.get('id', '')) }}"><strong>{{ f.get('title', 'untitled') }}</strong></a>
             {% if f.get('confidence') %}<div class="muted">{{ f.get('confidence') }} confidence</div>{% endif %}
           </td>
           <td class="mono">{{ f.get('target', '') }}</td>

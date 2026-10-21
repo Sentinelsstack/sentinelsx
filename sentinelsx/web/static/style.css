@@ -265,4 +265,58 @@ main.wide { max-width: 1240px; }
 .pager { display: flex; gap: 10px; margin-top: 14px; }
 .pager .tab { text-decoration: none; font-size: 0.85rem; padding: 6px 12px; }
 
+/* -- finding detail -- */
+
+.finding-link { color: var(--accent); text-decoration: none; }
+.finding-link:hover { text-decoration: underline; }
+
+.findings-toolbar a.mini {
+  float: none;
+  display: inline-block;
+  text-decoration: none;
+  align-self: center;
+}
+
+h3 { font-size: 0.95rem; color: var(--accent); margin: 18px 0 6px; }
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 7px 18px;
+  margin: 16px 0;
+}
+.detail-grid dt {
+  color: var(--muted);
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.detail-grid dd { margin: 0; }
+
+.evidence {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.84rem;
+}
+
+.reference-list { padding-left: 18px; font-size: 0.9rem; }
+.reference-list a { color: var(--accent); }
+
+.raw-block summary { cursor: pointer; color: var(--muted); margin: 12px 0 8px; }
+
+.triage-detail-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+.triage-detail-form .field { flex: 1 1 160px; }
+.triage-detail-form .run-btn { padding: 9px 18px; }
+
 @media (max-width: 700px) { .tool-form { grid-template-columns: 1fr; } }

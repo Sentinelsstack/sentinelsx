@@ -68,9 +68,9 @@ def add_parser(subparsers) -> None:
     )
     parser.add_argument(
         "--format",
-        choices=["jsonl", "csv"],
+        choices=["jsonl", "csv", "sarif"],
         default="jsonl",
-        help="export format (default: jsonl; csv has a stable column set)",
+        help="export format (default: jsonl; csv is spreadsheet-ready, sarif is CI-ready)",
     )
     # -- triage (mutations) --------------------------------------------------
     triage = parser.add_argument_group("triage")
@@ -200,7 +200,18 @@ def run(args) -> int:
 
         fmt = getattr(args, "format", "jsonl")
         try:
-            written = export_findings(findings, export_path, fmt)
+            if fmt == "sarif":
+                import json
+                from pathlib import Path
+
+                from ...core.sarif import build_sarif
+
+                Path(export_path).write_text(
+                    json.dumps(build_sarif(findings), indent=2), encoding="utf-8"
+                )
+                written = len(findings)
+            else:
+                written = export_findings(findings, export_path, fmt)
         except (OSError, ValueError) as exc:
             error(f"could not write {export_path}: {exc}")
             return 1

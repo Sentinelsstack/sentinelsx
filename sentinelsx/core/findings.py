@@ -420,6 +420,34 @@ def split_triaged(
     return active, suppressed
 
 
+def render_findings(
+    findings: Iterable[Finding],
+    fmt: str = "jsonl",
+) -> str:
+    """Render *findings* as JSON Lines or CSV text (in-memory export)."""
+    items = list(findings)
+    fmt = (fmt or "jsonl").lower()
+    if fmt == "jsonl":
+        return "".join(
+            json.dumps(finding.to_dict(), ensure_ascii=False) + "\n"
+            for finding in items
+        )
+    if fmt == "csv":
+        import csv
+        import io
+
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=EXPORT_COLUMNS)
+        writer.writeheader()
+        for finding in items:
+            row = finding.to_dict()
+            row["tags"] = ";".join(finding.tags or [])
+            row["cwe"] = ";".join(finding.cwe or [])
+            writer.writerow({key: row.get(key) for key in EXPORT_COLUMNS})
+        return buffer.getvalue()
+    raise ValueError(f"unknown export format {fmt!r} (expected jsonl or csv)")
+
+
 def export_findings(
     findings: Iterable[Finding],
     path: str | Path,
@@ -432,27 +460,9 @@ def export_findings(
     with list fields joined by ``;``.
     """
     items = list(findings)
-    target = Path(path)
-    fmt = (fmt or "jsonl").lower()
-    if fmt == "jsonl":
-        with target.open("w", encoding="utf-8") as handle:
-            for finding in items:
-                handle.write(
-                    json.dumps(finding.to_dict(), ensure_ascii=False) + "\n"
-                )
-    elif fmt == "csv":
-        import csv
-
-        with target.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=EXPORT_COLUMNS)
-            writer.writeheader()
-            for finding in items:
-                row = finding.to_dict()
-                row["tags"] = ";".join(finding.tags or [])
-                row["cwe"] = ";".join(finding.cwe or [])
-                writer.writerow({key: row.get(key) for key in EXPORT_COLUMNS})
-    else:
-        raise ValueError(f"unknown export format {fmt!r} (expected jsonl or csv)")
+    text = render_findings(items, fmt)
+    with Path(path).open("w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
     return len(items)
 
 

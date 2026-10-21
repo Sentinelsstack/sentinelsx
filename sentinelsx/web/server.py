@@ -371,6 +371,81 @@ def create_app(auth: Any = None) -> Flask:
         """Audit actor for this request (the signed-in user, else ``web``)."""
         return getattr(g, "sx_username", None) or "web"
 
+    def _parse_triage_body(
+        body: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
+        """Validate a triage payload; returns ``(kwargs, error_response)``."""
+        from ..core.findings import STATUSES
+
+        status = body.get("status")
+        add_tags = body.get("add_tags") or []
+        remove_tags = body.get("remove_tags") or []
+        assignee = body.get("assignee")
+        clear_assignee = bool(body.get("clear_assignee", False))
+        if status is not None and status not in STATUSES:
+            return None, (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": (
+                            f"unknown status '{status}' (expected one of: "
+                            f"{', '.join(STATUSES)})"
+                        ),
+                    }
+                ),
+                400,
+            )
+        for name, value in (("add_tags", add_tags), ("remove_tags", remove_tags)):
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in value
+            ):
+                return None, (
+                    jsonify({"error": f"{name} must be a list of strings"}),
+                    400,
+                )
+        if assignee is not None and not isinstance(assignee, str):
+            return None, (jsonify({"error": "assignee must be a string"}), 400)
+        if (
+            status is None
+            and not add_tags
+            and not remove_tags
+            and assignee is None
+            and not clear_assignee
+        ):
+            return None, (jsonify({"error": "nothing to change"}), 400)
+        return (
+            {
+                "status": status,
+                "add_tags": add_tags,
+                "remove_tags": remove_tags,
+                "assignee": assignee,
+                "clear_assignee": clear_assignee,
+            },
+            None,
+        )
+
+    def _triage_history(finding_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Triage audit events for one finding, newest first."""
+        from ..core.audit import get_audit_logger
+
+        prefix = f"{finding_id}:"
+        try:
+            entries = get_audit_logger().read_entries()
+        except Exception:  # noqa: BLE001 - history is best effort
+            return []
+        events = [
+            {
+                "timestamp": str(entry.get("timestamp", "")),
+                "user": str(entry.get("user", "")),
+                "details": str(entry.get("details", ""))[len(prefix) :].strip(),
+                "ip": str(entry.get("ip", "")),
+            }
+            for entry in entries
+            if entry.get("action") == "findings.triage"
+            and str(entry.get("details", "")).startswith(prefix)
+        ]
+        return list(reversed(events))[: max(1, limit)]
+
     # -- operations --------------------------------------------------------
 
     @app.get("/healthz")
@@ -451,7 +526,11 @@ def create_app(auth: Any = None) -> Flask:
                 "endpoints": [
                     "/api/v1/version",
                     "/api/v1/findings",
+                    "/api/v1/findings/export",
                     "/api/v1/findings/<id>",
+                    "/api/v1/findings/<id>/history",
+                    "/api/v1/findings/<id>/triage",
+                    "/api/v1/findings/triage",
                     "/api/v1/jobs",
                     "/api/v1/jobs/<id>",
                     "/api/v1/jobs/<id>/stream",
@@ -501,6 +580,76 @@ def create_app(auth: Any = None) -> Flask:
         response.headers["X-Total-Count"] = str(total)
         return response
 
+    @app.get("/api/v1/findings/export")
+    def api_v1_findings_export() -> Any:
+        """Download the selected findings as CSV, JSONL or SARIF."""
+        from datetime import datetime, timezone
+
+        from ..core.findings import (
+            load_findings,
+            render_findings,
+            split_triaged,
+        )
+
+        args = request.args
+        fmt = (args.get("format") or "csv").lower()
+        if fmt not in ("csv", "jsonl", "sarif"):
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": (
+                            f"unknown format '{fmt}' (expected csv, jsonl or sarif)"
+                        ),
+                    }
+                ),
+                400,
+            )
+        try:
+            limit = int(args.get("limit", "0"))
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 400
+        limit = max(0, min(limit, 100_000))
+        include_triaged = (args.get("include_triaged") or "1").lower() not in (
+            "0",
+            "false",
+            "no",
+        )
+        try:
+            findings = load_findings(
+                module=args.get("module") or None,
+                severity=args.get("severity") or None,
+                target=args.get("target") or None,
+                category=args.get("category") or None,
+                status=args.get("status") or None,
+                confidence=args.get("confidence") or None,
+                tag=args.get("tag") or None,
+                limit=limit or None,
+            )
+            if not include_triaged:
+                findings, _dismissed = split_triaged(findings)
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        if fmt == "sarif":
+            from ..core.sarif import build_sarif
+
+            body = json.dumps(build_sarif(findings), indent=2)
+            extension, mimetype = "sarif", "application/sarif+json"
+        else:
+            body = render_findings(findings, fmt)
+            extension = fmt
+            mimetype = "text/csv" if fmt == "csv" else "application/x-ndjson"
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        filename = f"sentinelsx-findings-{timestamp}.{extension}"
+        return Response(
+            body,
+            mimetype=mimetype,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     @app.get("/api/v1/findings/<finding_id>")
     def api_v1_finding(finding_id: str) -> Any:
         """One finding by id (includes evidence and raw module data)."""
@@ -511,6 +660,28 @@ def create_app(auth: Any = None) -> Flask:
             return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
         return jsonify({"api": API_VERSION, "finding": finding.to_dict()})
 
+    @app.get("/api/v1/findings/<finding_id>/history")
+    def api_v1_finding_history(finding_id: str) -> Any:
+        """The audited triage timeline for one finding (newest first)."""
+        from ..core.findings import get_finding
+
+        if get_finding(finding_id) is None:
+            return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
+        try:
+            limit = int(request.args.get("limit", "50"))
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 400
+        limit = max(1, min(limit, 500))
+        events = _triage_history(finding_id, limit)
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "id": finding_id,
+                "count": len(events),
+                "events": events,
+            }
+        )
+
     @app.post("/api/v1/findings/<finding_id>/triage")
     def api_v1_triage(finding_id: str) -> Any:
         """Triage one finding (operator/admin): status, tags and assignee.
@@ -520,54 +691,20 @@ def create_app(auth: Any = None) -> Flask:
         is returned.  An illegal transition is a 409; an unknown status or a
         malformed payload is a 400.
         """
-        from ..core.findings import STATUSES, apply_triage, get_finding
+        from ..core.findings import apply_triage, get_finding
 
         if get_finding(finding_id) is None:
             return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
-        body = request.get_json(silent=True) or {}
-        status = body.get("status")
-        add_tags = body.get("add_tags") or []
-        remove_tags = body.get("remove_tags") or []
-        assignee = body.get("assignee")
-        clear_assignee = bool(body.get("clear_assignee", False))
-        if status is not None and status not in STATUSES:
-            return (
-                jsonify(
-                    {
-                        "api": API_VERSION,
-                        "error": (
-                            f"unknown status '{status}' (expected one of: "
-                            f"{', '.join(STATUSES)})"
-                        ),
-                    }
-                ),
-                400,
-            )
-        for name, value in (("add_tags", add_tags), ("remove_tags", remove_tags)):
-            if not isinstance(value, list) or not all(
-                isinstance(item, str) for item in value
-            ):
-                return jsonify({"error": f"{name} must be a list of strings"}), 400
-        if assignee is not None and not isinstance(assignee, str):
-            return jsonify({"error": "assignee must be a string"}), 400
-        if (
-            status is None
-            and not add_tags
-            and not remove_tags
-            and assignee is None
-            and not clear_assignee
-        ):
-            return jsonify({"error": "nothing to change"}), 400
+        payload, error = _parse_triage_body(request.get_json(silent=True) or {})
+        if error is not None:
+            return error
+        assert payload is not None
         try:
             updated, errors = apply_triage(
                 [finding_id],
-                status=status,
-                add_tags=add_tags,
-                remove_tags=remove_tags,
-                assignee=assignee,
-                clear_assignee=clear_assignee,
                 actor=_actor(),
                 ip=request.remote_addr or "127.0.0.1",
+                **payload,
             )
         except ValueError as exc:
             return jsonify({"api": API_VERSION, "error": str(exc)}), 400
@@ -591,6 +728,62 @@ def create_app(auth: Any = None) -> Flask:
                 "updated": updated,
                 "warnings": errors,
                 "finding": updated_finding.to_dict(),
+            }
+        )
+
+    @app.post("/api/v1/findings/triage")
+    def api_v1_triage_bulk() -> Any:
+        """Triage several findings in one call (operator/admin).
+
+        Per-finding problems (unknown ids, illegal transitions) are reported
+        in ``errors`` while the rest are applied; ``updated`` counts the
+        changes.  Nothing updated is a 409, mirroring the single-id route.
+        """
+        from ..core.findings import apply_triage
+
+        body = request.get_json(silent=True) or {}
+        ids = body.get("ids")
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(item, str) and item for item in ids)
+        ):
+            return (
+                jsonify({"error": "ids must be a non-empty list of finding ids"}),
+                400,
+            )
+        if len(ids) > 500:
+            return jsonify({"error": "at most 500 ids per request"}), 400
+        payload, error = _parse_triage_body(body)
+        if error is not None:
+            return error
+        assert payload is not None
+        try:
+            updated, errors = apply_triage(
+                ids,
+                actor=_actor(),
+                ip=request.remote_addr or "127.0.0.1",
+                **payload,
+            )
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        if not updated:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": errors[0] if errors else "nothing was updated",
+                        "details": errors,
+                    }
+                ),
+                409,
+            )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "requested": len(ids),
+                "updated": updated,
+                "errors": errors,
             }
         )
 
@@ -718,6 +911,7 @@ def create_app(auth: Any = None) -> Flask:
         query: dict[str, Any] = {
             key: value for key, value in filters.items() if value
         }
+        export_query: dict[str, Any] = dict(query)
         query["limit"] = limit
         return render_template(
             "findings.html",
@@ -727,6 +921,7 @@ def create_app(auth: Any = None) -> Flask:
             limit=limit,
             filters=filters,
             query=query,
+            export_query=export_query,
             severities=SEVERITIES,
             statuses=STATUSES,
             can_triage=_role() in (None, "admin", "operator"),
@@ -737,6 +932,32 @@ def create_app(auth: Any = None) -> Flask:
             has_prev=offset > 0,
             has_next=offset + limit < total,
             page_error=page_error,
+        )
+
+    @app.get("/findings/<finding_id>")
+    def finding_detail(finding_id: str) -> Any:
+        """One finding with its evidence, remediation and triage timeline."""
+        from ..core.findings import STATUSES, get_finding
+
+        finding = get_finding(finding_id)
+        if finding is None:
+            return (
+                render_template(
+                    "not_found.html",
+                    message="No finding with that id.",
+                    auth_role=_role(),
+                    auth_user=getattr(g, "sx_username", None) if auth else None,
+                ),
+                404,
+            )
+        return render_template(
+            "finding_detail.html",
+            finding=finding.to_dict(),
+            history=_triage_history(finding_id, 50),
+            statuses=STATUSES,
+            can_triage=_role() in (None, "admin", "operator"),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
         )
 
     @app.get("/")
