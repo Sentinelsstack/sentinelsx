@@ -566,12 +566,50 @@ def apply_triage(
     return updated, errors
 
 
+def _apply_filters(
+    query: Any,
+    module: str | None = None,
+    severity: str | None = None,
+    target: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    confidence: str | None = None,
+    tag: str | None = None,
+) -> Any:
+    """Apply the shared findings filters to a SQLAlchemy query.
+
+    ``tag`` is a JSON-array column, so it is matched with a ``LIKE``
+    prefilter (a superset); callers that need exactness re-check the decoded
+    list on the returned page.
+    """
+    record = _database.FindingRecord
+    if module:
+        query = query.filter(record.module == module)
+    if severity:
+        query = query.filter(record.severity == normalise_severity(severity))
+    if category:
+        query = query.filter(record.category == category)
+    if target:
+        query = query.filter(record.target.startswith(target))
+    if status:
+        query = query.filter(record.status == status)
+    if confidence:
+        query = query.filter(record.confidence == confidence)
+    if tag:
+        query = query.filter(record.tags.like(f'%"{tag}"%'))
+    return query
+
+
 def load_findings(
     module: str | None = None,
     severity: str | None = None,
     target: str | None = None,
     category: str | None = None,
     limit: int | None = None,
+    offset: int = 0,
+    status: str | None = None,
+    confidence: str | None = None,
+    tag: str | None = None,
 ) -> list[Finding]:
     """Query persisted findings into canonical :class:`Finding` objects.
 
@@ -580,30 +618,67 @@ def load_findings(
         severity: Filter by normalised severity (exact match).
         target: Substring match against the target column.
         category: Filter by category (exact match).
-        limit: Maximum number of rows (newest first).
+        limit: Maximum number of rows (newest first); ``0``/``None`` = all.
+        offset: Skip the newest *offset* matching rows (pagination).
+        status: Filter by workflow state.
+        confidence: Filter by detector confidence.
+        tag: Filter by tag (exact match on the decoded list).
     """
     if _database.SessionLocal is None:
         _database.init_db()
     session = _database.get_session()
     try:
-        query = session.query(_database.FindingRecord)
-        if module:
-            query = query.filter(_database.FindingRecord.module == module)
-        if severity:
-            query = query.filter(
-                _database.FindingRecord.severity == normalise_severity(severity)
-            )
-        if category:
-            query = query.filter(_database.FindingRecord.category == category)
-        if target:
-            query = query.filter(_database.FindingRecord.target.startswith(target))
-        rows = query.order_by(
-            _database.FindingRecord.discovered_at.desc(),
-        ).all()
+        query = _apply_filters(
+            session.query(_database.FindingRecord),
+            module=module,
+            severity=severity,
+            target=target,
+            category=category,
+            status=status,
+            confidence=confidence,
+            tag=tag,
+        )
+        query = query.order_by(_database.FindingRecord.discovered_at.desc())
+        if offset and int(offset) > 0:
+            query = query.offset(int(offset))
         if limit:
-            # rows are newest-first, so the *head* holds the newest entries
-            rows = rows[: int(limit)]
+            query = query.limit(int(limit))
+        rows = query.all()
+        if tag:
+            rows = [row for row in rows if tag in _decode_list(row.tags)]
         return [_row_to_finding(row) for row in reversed(rows)]
+    finally:
+        session.close()
+
+
+def count_findings(
+    module: str | None = None,
+    severity: str | None = None,
+    target: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    confidence: str | None = None,
+    tag: str | None = None,
+) -> int:
+    """Count findings matching the shared filters (for API pagination)."""
+    from sqlalchemy import func
+
+    if _database.SessionLocal is None:
+        _database.init_db()
+    session = _database.get_session()
+    try:
+        record = _database.FindingRecord
+        query = _apply_filters(
+            session.query(func.count()).select_from(record),
+            module=module,
+            severity=severity,
+            target=target,
+            category=category,
+            status=status,
+            confidence=confidence,
+            tag=tag,
+        )
+        return int(query.scalar() or 0)
     finally:
         session.close()
 

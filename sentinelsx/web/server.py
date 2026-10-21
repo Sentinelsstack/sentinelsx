@@ -8,17 +8,26 @@ shown as preformatted text.
 
 from __future__ import annotations
 
+import json
 import shlex
 import threading
 import time
 from typing import Any
 
-from flask import Flask, Response, g, jsonify, render_template, request
+from flask import (
+    Flask,
+    Response,
+    g,
+    jsonify,
+    render_template,
+    request,
+    stream_with_context,
+)
 
 from ..core.utils import resource_path
 from ..modules.exploit import get_exploit_manager
 from ._runner import ALLOWED_COMMANDS, run_cli_args
-from .jobs import get_job_manager
+from .jobs import FINISHED_STATES, get_job_manager
 
 #: Creation time of the process (for the uptime metric).
 _STARTED_AT = time.time()
@@ -48,6 +57,13 @@ def _db_stamp() -> tuple[int, int] | None:
 
 #: Version of the JSON API served under ``/api/v1``.
 API_VERSION = "v1"
+
+#: How long an event-stream follows a job before giving up (the client can
+#: reconnect; the job itself keeps running).
+_STREAM_TIMEOUT = 300.0
+
+#: Seconds between event-stream polls of the job state.
+_STREAM_INTERVAL = 0.25
 
 
 def _database_health() -> tuple[bool, str]:
@@ -434,6 +450,7 @@ def create_app(auth: Any = None) -> Flask:
                     "/api/v1/findings/<id>",
                     "/api/v1/jobs",
                     "/api/v1/jobs/<id>",
+                    "/api/v1/jobs/<id>/stream",
                 ],
                 "health": "/healthz",
                 "metrics": "/metrics",
@@ -442,41 +459,43 @@ def create_app(auth: Any = None) -> Flask:
 
     @app.get("/api/v1/findings")
     def api_v1_findings() -> Any:
-        """Query persisted findings (same filters as ``sentinelsx findings``)."""
-        from ..core.findings import load_findings
+        """Query persisted findings (CLI filters plus offset/limit paging)."""
+        from ..core.findings import count_findings, load_findings
 
         args = request.args
         try:
             limit = int(args.get("limit", "100"))
+            offset = int(args.get("offset", "0"))
         except ValueError:
-            return jsonify({"error": "limit must be an integer"}), 400
+            return jsonify({"error": "limit and offset must be integers"}), 400
         limit = max(0, min(limit, 1000))
+        offset = max(0, offset)
+        filters = {
+            "module": args.get("module") or None,
+            "severity": args.get("severity") or None,
+            "target": args.get("target") or None,
+            "category": args.get("category") or None,
+            "status": args.get("status") or None,
+            "confidence": args.get("confidence") or None,
+            "tag": args.get("tag") or None,
+        }
         try:
-            findings = load_findings(
-                module=args.get("module"),
-                severity=args.get("severity"),
-                target=args.get("target"),
-                category=args.get("category"),
-                limit=limit,
-            )
+            findings = load_findings(**filters, limit=limit, offset=offset)
+            total = count_findings(**filters)
         except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
             return jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}), 500
-        status = args.get("status")
-        if status:
-            findings = [f for f in findings if f.status == status]
-        confidence = args.get("confidence")
-        if confidence:
-            findings = [f for f in findings if f.confidence == confidence]
-        tag = args.get("tag")
-        if tag:
-            findings = [f for f in findings if tag in (f.tags or [])]
-        return jsonify(
+        response = jsonify(
             {
                 "api": API_VERSION,
                 "count": len(findings),
+                "total": total,
+                "offset": offset,
+                "limit": limit,
                 "findings": [f.to_dict() for f in findings],
             }
         )
+        response.headers["X-Total-Count"] = str(total)
+        return response
 
     @app.get("/api/v1/findings/<finding_id>")
     def api_v1_finding(finding_id: str) -> Any:
@@ -506,6 +525,71 @@ def create_app(auth: Any = None) -> Flask:
         if job is None:
             return jsonify({"api": API_VERSION, "error": "no such job"}), 404
         return jsonify({"api": API_VERSION, "job": job.snapshot()})
+
+    @app.get("/api/jobs/<job_id>/stream")
+    @app.get("/api/v1/jobs/<job_id>/stream")
+    def job_stream(job_id: str) -> Any:
+        """Follow a job as Server-Sent Events (``output``, ``status``, ``end``).
+
+        The stream replays everything captured so far, then polls until the
+        job reaches ``FINISHED_STATES``.  It is read-only and follows the same
+        auth rules as the other job endpoints.
+        """
+        job = get_job_manager().get(job_id)
+        if job is None:
+            return jsonify({"error": "no such job"}), 404
+
+        def events() -> Any:
+            sent = 0
+            last_status: str | None = None
+            started = time.time()
+            yield "retry: 1000\n\n"
+            while True:
+                snapshot = job.snapshot()
+                lines = snapshot["output"]
+                if len(lines) > sent:
+                    for index in range(sent, len(lines)):
+                        yield (
+                            "event: output\n"
+                            "data: "
+                            + json.dumps({"index": index, "line": lines[index]})
+                            + "\n\n"
+                        )
+                    sent = len(lines)
+                if snapshot["status"] != last_status:
+                    last_status = snapshot["status"]
+                    state = {
+                        key: snapshot[key]
+                        for key in (
+                            "id",
+                            "command",
+                            "status",
+                            "exit_code",
+                            "error",
+                            "finished_at",
+                        )
+                    }
+                    yield (
+                        "event: status\ndata: "
+                        + json.dumps(state)
+                        + "\n\n"
+                    )
+                if last_status in FINISHED_STATES:
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                if time.time() - started > _STREAM_TIMEOUT:
+                    yield "event: timeout\ndata: {}\n\n"
+                    return
+                time.sleep(_STREAM_INTERVAL)
+
+        return Response(
+            stream_with_context(events()),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.get("/")
     def index() -> str:

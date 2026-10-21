@@ -163,6 +163,75 @@ def test_api_findings_limit_is_capped(client) -> None:
     assert response.status_code == 200  # capped, not rejected
 
 
+def test_api_findings_paginates_newest_first(client) -> None:
+    import uuid
+
+    target = f"paging-{uuid.uuid4().hex[:8]}.local"
+    created = [_persist(target, title=f"page {i}", severity="low") for i in range(3)]
+
+    response = client.get(f"/api/v1/findings?target={target}&limit=2")
+    first = response.get_json()
+    assert response.headers["X-Total-Count"] == "3"
+    assert first["total"] == 3
+    assert first["count"] == 2
+    assert first["offset"] == 0
+    assert first["limit"] == 2
+
+    second = client.get(
+        f"/api/v1/findings?target={target}&limit=2&offset=2"
+    ).get_json()
+    assert second["count"] == 1
+    assert second["total"] == 3
+
+    seen = [f["id"] for f in first["findings"] + second["findings"]]
+    assert sorted(seen) == sorted(f.id for f in created)  # no row skipped or repeated
+
+
+def test_api_findings_total_honours_workflow_filters(client) -> None:
+    import uuid
+
+    target = f"paging-filter-{uuid.uuid4().hex[:8]}.local"
+    keep = _persist(target, title="keep", severity="high", confidence="confirmed")
+    drop = _persist(target, title="drop", severity="low", confidence="possible")
+    F.apply_triage([drop.id], status="false_positive")
+
+    payload = client.get(
+        f"/api/v1/findings?target={target}&status=false_positive"
+    ).get_json()
+    assert payload["total"] == 1
+    assert [f["id"] for f in payload["findings"]] == [drop.id]
+
+    payload = client.get(
+        f"/api/v1/findings?target={target}&confidence=confirmed"
+    ).get_json()
+    assert payload["total"] == 1
+    assert [f["id"] for f in payload["findings"]] == [keep.id]
+
+
+def test_api_findings_total_honours_tag_filter(client) -> None:
+    import uuid
+
+    target = f"paging-tag-{uuid.uuid4().hex[:8]}.local"
+    tagged = _persist(target, title="tagged", tags=["paging"])
+    _persist(target, title="untagged")
+
+    payload = client.get(f"/api/v1/findings?target={target}&tag=paging").get_json()
+    assert payload["total"] == 1
+    assert payload["count"] == 1
+    assert [f["id"] for f in payload["findings"]] == [tagged.id]
+
+
+def test_api_findings_rejects_a_bad_offset(client) -> None:
+    response = client.get("/api/v1/findings?offset=abc")
+    assert response.status_code == 400
+    assert "offset" in response.get_json()["error"]
+
+
+def test_api_findings_negative_offset_is_clamped(client) -> None:
+    payload = client.get("/api/v1/findings?offset=-5&limit=1").get_json()
+    assert payload["offset"] == 0
+
+
 def test_api_finding_detail_and_404(client) -> None:
     finding = _persist("api-detail.local", severity="low")
     payload = client.get(f"/api/v1/findings/{finding.id}").get_json()
@@ -181,6 +250,49 @@ def test_api_jobs_alias(client) -> None:
     assert missing.status_code == 404
 
 
+# -- job event stream ----------------------------------------------------------
+
+
+def _finished_job(*lines: str):
+    """Insert a finished job into the shared manager (no CLI execution)."""
+    manager = jobs_module.get_job_manager()
+    job = jobs_module.Job("scan", ["scan", "--target", "stream.local"])
+    manager._jobs[job.id] = job  # test seam: the route reads this registry
+    job.mark_started()
+    for line in lines:
+        job.append_output(line)
+    job.mark_finished(0)
+    return job
+
+
+def test_job_stream_replays_output_then_ends(client) -> None:
+    job = _finished_job("first line", "second line")
+    response = client.get(f"/api/jobs/{job.id}/stream")
+    assert response.status_code == 200
+    assert response.mimetype == "text/event-stream"
+    body = response.get_data(as_text=True)
+    assert body.startswith("retry: 1000")
+    assert body.count("event: output") == 2
+    assert '"line": "first line"' in body
+    assert '"line": "second line"' in body
+    assert "event: status" in body
+    assert '"status": "finished"' in body
+    assert "event: end" in body
+
+
+def test_job_stream_is_also_versioned(client) -> None:
+    job = _finished_job("only line")
+    response = client.get(f"/api/v1/jobs/{job.id}/stream")
+    assert response.status_code == 200
+    assert "event: end" in response.get_data(as_text=True)
+
+
+def test_job_stream_unknown_job_is_404(client) -> None:
+    response = client.get("/api/jobs/does-not-exist/stream")
+    assert response.status_code == 404
+    assert response.get_json()["error"] == "no such job"
+
+
 # -- auth interaction ----------------------------------------------------------
 
 
@@ -196,6 +308,7 @@ def test_findings_api_requires_authentication(auth_client) -> None:
     response = auth_client.get("/api/v1/findings")
     assert response.status_code == 401
     assert "error" in response.get_json()
+    assert auth_client.get("/api/jobs/whatever/stream").status_code == 401
 
 
 def test_findings_api_works_after_login(auth_client) -> None:
