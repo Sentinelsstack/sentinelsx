@@ -16,6 +16,7 @@
   <nav id="tabs">
     <a class="tab" href="{{ url_for('index') }}">console</a>
     <a class="tab active" href="{{ url_for('findings_page') }}">findings</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
   </nav>
   {% if auth_role %}
   <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
@@ -31,6 +32,20 @@
 
   <section class="panel">
     <h2>Findings</h2>
+    {% if overview and overview.total %}
+    <div class="chips">
+      <span class="muted">{{ overview.total }} finding(s)</span>
+      {% for severity, count in overview.by_severity.items() %}
+      <a class="chip sev-{{ severity }}" href="{{ url_for('findings_page', severity=severity) }}">{{ severity }} {{ count }}</a>
+      {% endfor %}
+      {% for state, count in overview.by_status.items() %}
+      <a class="chip{% if state in ['false_positive', 'accepted', 'closed'] %} chip-muted{% endif %}" href="{{ url_for('findings_page', status=state) }}">{{ state }} {{ count }}</a>
+      {% endfor %}
+      {% if overview.dismissed %}
+      <span class="chip chip-muted">dismissed {{ overview.dismissed }}</span>
+      {% endif %}
+    </div>
+    {% endif %}
     <form class="findings-toolbar" method="get" action="{{ url_for('findings_page') }}">
       <div class="field">
         <label for="f-severity">severity</label>

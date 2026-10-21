@@ -371,6 +371,48 @@ def create_app(auth: Any = None) -> Flask:
         """Audit actor for this request (the signed-in user, else ``web``)."""
         return getattr(g, "sx_username", None) or "web"
 
+    def _can_audit() -> bool:
+        """Audit history is operator/admin only (open when auth is disabled)."""
+        return _role() in (None, "admin", "operator")
+
+    def _audit_view(action: str, user: str, limit: int) -> dict[str, Any]:
+        """Recent audit events + chain status, newest first (best effort)."""
+        from ..core.audit import get_audit_logger, verify_log
+
+        try:
+            raw_entries = get_audit_logger().read_entries()
+        except Exception:  # noqa: BLE001 - unreadable log is reported by verify
+            raw_entries = []
+        normalised = [
+            {
+                "timestamp": str(entry.get("timestamp", "")),
+                "user": str(entry.get("user", "")),
+                "action": str(entry.get("action", "")),
+                "details": str(entry.get("details", "")),
+                "ip": str(entry.get("ip", "")),
+            }
+            for entry in reversed(raw_entries)
+        ]
+        filtered = [
+            entry
+            for entry in normalised
+            if (not action or entry["action"] == action)
+            and (not user or entry["user"] == user)
+        ]
+        try:
+            ok, message, verified = verify_log()
+        except Exception as exc:  # noqa: BLE001 - missing key/log must not break the page
+            ok, message, verified = False, f"could not verify: {exc}", 0
+        return {
+            "entries": filtered[:limit],
+            "total": len(filtered),
+            "actions": sorted({entry["action"] for entry in normalised if entry["action"]}),
+            "users": sorted({entry["user"] for entry in normalised if entry["user"]}),
+            "verify_ok": bool(ok),
+            "verify_message": message,
+            "verify_entries": int(verified),
+        }
+
     def _parse_triage_body(
         body: dict[str, Any],
     ) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
@@ -527,6 +569,7 @@ def create_app(auth: Any = None) -> Flask:
                     "/api/v1/version",
                     "/api/v1/findings",
                     "/api/v1/findings/export",
+                    "/api/v1/findings/summary",
                     "/api/v1/findings/<id>",
                     "/api/v1/findings/<id>/history",
                     "/api/v1/findings/<id>/triage",
@@ -534,6 +577,7 @@ def create_app(auth: Any = None) -> Flask:
                     "/api/v1/jobs",
                     "/api/v1/jobs/<id>",
                     "/api/v1/jobs/<id>/stream",
+                    "/api/v1/audit",
                 ],
                 "health": "/healthz",
                 "metrics": "/metrics",
@@ -579,6 +623,28 @@ def create_app(auth: Any = None) -> Flask:
         )
         response.headers["X-Total-Count"] = str(total)
         return response
+
+    @app.get("/api/v1/findings/summary")
+    def api_v1_findings_summary() -> Any:
+        """Aggregate finding counts (severity/status/module/confidence)."""
+        from ..core.findings import summarize_findings
+
+        try:
+            summary = summarize_findings(
+                module=request.args.get("module") or None,
+                severity=request.args.get("severity") or None,
+                target=request.args.get("target") or None,
+                category=request.args.get("category") or None,
+                status=request.args.get("status") or None,
+                confidence=request.args.get("confidence") or None,
+                tag=request.args.get("tag") or None,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify({"api": API_VERSION, "summary": summary})
 
     @app.get("/api/v1/findings/export")
     def api_v1_findings_export() -> Any:
@@ -884,6 +950,7 @@ def create_app(auth: Any = None) -> Flask:
             STATUSES,
             count_findings,
             load_findings,
+            summarize_findings,
         )
 
         args = request.args
@@ -908,6 +975,11 @@ def create_app(auth: Any = None) -> Flask:
         except Exception as exc:  # noqa: BLE001 - render the page with an error
             findings, total = [], 0
             page_error = f"{type(exc).__name__}: {exc}"
+        overview: dict[str, Any] | None = None
+        try:
+            overview = summarize_findings()
+        except Exception:  # noqa: BLE001 - the dashboard is decorative
+            overview = None
         query: dict[str, Any] = {
             key: value for key, value in filters.items() if value
         }
@@ -924,7 +996,9 @@ def create_app(auth: Any = None) -> Flask:
             export_query=export_query,
             severities=SEVERITIES,
             statuses=STATUSES,
+            overview=overview,
             can_triage=_role() in (None, "admin", "operator"),
+            can_audit=_can_audit(),
             auth_role=_role(),
             auth_user=getattr(g, "sx_username", None) if auth else None,
             prev_offset=max(0, offset - limit),
@@ -956,8 +1030,79 @@ def create_app(auth: Any = None) -> Flask:
             history=_triage_history(finding_id, 50),
             statuses=STATUSES,
             can_triage=_role() in (None, "admin", "operator"),
+            can_audit=_can_audit(),
             auth_role=_role(),
             auth_user=getattr(g, "sx_username", None) if auth else None,
+        )
+
+    @app.get("/api/v1/audit")
+    def api_v1_audit() -> Any:
+        """Recent audit events and chain verification (operator/admin)."""
+        if not _can_audit():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "audit history requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        try:
+            limit = int(request.args.get("limit", "100"))
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 400
+        limit = max(1, min(limit, 500))
+        view = _audit_view(
+            request.args.get("action") or "",
+            request.args.get("user") or "",
+            limit,
+        )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "verify": {
+                    "ok": view["verify_ok"],
+                    "message": view["verify_message"],
+                    "entries": view["verify_entries"],
+                },
+                "count": view["total"],
+                "entries": view["entries"],
+            }
+        )
+
+    @app.get("/audit")
+    def audit_page() -> Any:
+        """Read-only audit trail with chain verification and filters."""
+        role = _role()
+        user_name = getattr(g, "sx_username", None) if auth else None
+        if not _can_audit():
+            return (
+                render_template(
+                    "forbidden.html",
+                    message="Audit history requires operator privileges.",
+                    auth_role=role,
+                    auth_user=user_name,
+                ),
+                403,
+            )
+        try:
+            limit = int(request.args.get("limit", "100"))
+        except ValueError:
+            limit = 100
+        limit = max(1, min(limit, 500))
+        action = request.args.get("action") or ""
+        user_filter = request.args.get("user") or ""
+        view = _audit_view(action, user_filter, limit)
+        return render_template(
+            "audit.html",
+            action=action,
+            user_filter=user_filter,
+            limit=limit,
+            can_audit=True,
+            auth_role=role,
+            auth_user=user_name,
+            **view,
         )
 
     @app.get("/")
@@ -968,6 +1113,7 @@ def create_app(auth: Any = None) -> Flask:
         return render_template(
             "index.html",
             forms=visible_forms(role, FORMS),
+            can_audit=_can_audit(),
             auth_role=role,
             auth_user=getattr(g, "sx_username", None) if auth else None,
         )

@@ -319,4 +319,38 @@ h3 { font-size: 0.95rem; color: var(--accent); margin: 18px 0 6px; }
 .triage-detail-form .field { flex: 1 1 160px; }
 .triage-detail-form .run-btn { padding: 9px 18px; }
 
+/* -- dashboard chips and audit trail -- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 14px;
+}
+.chip {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+  text-decoration: none;
+}
+a.chip:hover { border-color: var(--accent); color: var(--accent); }
+.chip-muted { color: var(--muted); }
+.chip.sev-info { color: var(--muted); }
+.chip.sev-low { color: #79c0ff; border-color: #1f6feb; }
+.chip.sev-medium { color: var(--yellow); border-color: var(--yellow); }
+.chip.sev-high { color: #ffa657; border-color: #db6d28; }
+.chip.sev-critical {
+  color: #fff;
+  background: #8e1519;
+  border-color: var(--red);
+}
+
+.verify-ok { color: var(--green); font-size: 0.9rem; }
+.verify-bad { color: var(--red); font-weight: 600; font-size: 0.9rem; }
+
 @media (max-width: 700px) { .tool-form { grid-template-columns: 1fr; } }

@@ -700,6 +700,15 @@ def load_findings(
         session.close()
 
 
+def _ordered(counts: dict[str, int], keys: tuple[str, ...]) -> dict[str, int]:
+    """Return non-zero counts in *keys* order, followed by unexpected keys."""
+    ordered = {key: counts[key] for key in keys if counts.get(key)}
+    ordered.update(
+        {key: value for key, value in counts.items() if key not in keys and value}
+    )
+    return ordered
+
+
 def count_findings(
     module: str | None = None,
     severity: str | None = None,
@@ -728,6 +737,142 @@ def count_findings(
             tag=tag,
         )
         return int(query.scalar() or 0)
+    finally:
+        session.close()
+
+
+def summarize_findings(
+    module: str | None = None,
+    severity: str | None = None,
+    target: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    confidence: str | None = None,
+    tag: str | None = None,
+) -> dict[str, Any]:
+    """Aggregate counts by severity, status, module and confidence.
+
+    Uses the same filters as :func:`load_findings`, so the dashboard chips and
+    the table always describe the same selection.  ``dismissed`` is the number
+    of findings in a triaged-away state.  Zero counts are omitted from the
+    per-key maps (the total still covers them).
+    """
+    from collections import Counter
+
+    from sqlalchemy import func
+
+    if _database.SessionLocal is None:
+        _database.init_db()
+    session = _database.get_session()
+    try:
+        record = _database.FindingRecord
+        filters = {
+            "module": module,
+            "severity": severity,
+            "target": target,
+            "category": category,
+            "status": status,
+            "confidence": confidence,
+            "tag": tag,
+        }
+        counts: dict[str, Counter[str]] = {}
+        if tag:
+            # The SQL LIKE prefilter is a superset for JSON tags: re-check the
+            # decoded lists before counting (same rule as load_findings).
+            query = _apply_filters(
+                session.query(
+                    record.severity,
+                    record.status,
+                    record.module,
+                    record.confidence,
+                    record.tags,
+                ),
+                **filters,
+            )
+            rows = [
+                (row.severity, row.status, row.module, row.confidence)
+                for row in query.all()
+                if tag in _decode_list(row.tags)
+            ]
+            counts["severity"] = Counter(str(row[0] or "unknown") for row in rows)
+            counts["status"] = Counter(str(row[1] or "unknown") for row in rows)
+            counts["module"] = Counter(str(row[2] or "unknown") for row in rows)
+            counts["confidence"] = Counter(str(row[3] or "unknown") for row in rows)
+        else:
+            for key, column in (
+                ("severity", record.severity),
+                ("status", record.status),
+                ("module", record.module),
+                ("confidence", record.confidence),
+            ):
+                query = _apply_filters(
+                    session.query(column, func.count()).group_by(column), **filters
+                )
+                counts[key] = Counter(
+                    {str(value or "unknown"): int(total) for value, total in query.all()}
+                )
+        by_status = _ordered(dict(counts["status"]), STATUSES)
+        return {
+            "total": int(sum(counts["severity"].values())),
+            "dismissed": sum(by_status.get(state, 0) for state in TRIAGED_AWAY),
+            "by_severity": _ordered(dict(counts["severity"]), SEVERITIES),
+            "by_status": by_status,
+            "by_module": _ordered(dict(counts["module"]), ()),
+            "by_confidence": _ordered(dict(counts["confidence"]), CONFIDENCES),
+        }
+    finally:
+        session.close()
+
+
+def prune_findings(
+    before: Any,
+    target: str | None = None,
+    only_dismissed: bool = False,
+    dry_run: bool = True,
+) -> tuple[int, int]:
+    """Count (and optionally delete) findings last seen before *before*.
+
+    ``last_seen_at`` is preferred, falling back to ``discovered_at`` for legacy
+    rows that never got a last-seen timestamp.  Returns ``(matched, deleted)``;
+    ``deleted`` is always 0 in dry-run mode.  Rows are only removed when
+    *dry_run* is false, and the caller is responsible for auditing the action.
+    """
+    from sqlalchemy import and_, func, or_
+
+    if _database.SessionLocal is None:
+        _database.init_db()
+    session = _database.get_session()
+    try:
+        record = _database.FindingRecord
+        condition = [
+            or_(
+                record.last_seen_at < before,
+                and_(
+                    record.last_seen_at.is_(None),
+                    record.discovered_at < before,
+                ),
+            )
+        ]
+        if target:
+            condition.append(record.target.startswith(target))
+        if only_dismissed:
+            condition.append(record.status.in_(TRIAGED_AWAY))
+        matched = int(
+            session.query(func.count())
+            .select_from(record)
+            .filter(*condition)
+            .scalar()
+            or 0
+        )
+        deleted = 0
+        if not dry_run and matched:
+            deleted = int(
+                session.query(record)
+                .filter(*condition)
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+        return matched, deleted
     finally:
         session.close()
 

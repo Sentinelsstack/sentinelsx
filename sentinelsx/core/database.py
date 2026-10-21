@@ -288,6 +288,20 @@ def dispose_engine() -> None:
     SessionLocal = None
 
 
+def vacuum() -> None:
+    """Reclaim file space after bulk deletes (SQLite ``VACUUM``).
+
+    Autocommit is required because SQLite refuses to vacuum inside a
+    transaction; callers should treat errors as non-fatal.
+    """
+    if _engine is None:
+        init_db()
+    engine = _engine
+    assert engine is not None
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql("VACUUM")
+
+
 class User(Base):
     """A SentinelsX user account."""
 

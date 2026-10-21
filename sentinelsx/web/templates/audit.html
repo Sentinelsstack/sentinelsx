@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Audit</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">audit</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab active" href="{{ url_for('audit_page') }}">audit</a>
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  <section class="panel">
+    <h2>Audit trail</h2>
+    {% if verify_ok %}
+    <p class="verify-ok">Chain verified: {{ verify_entries }} entr{{ 'y' if verify_entries == 1 else 'ies' }} intact ({{ verify_message }}).</p>
+    {% else %}
+    <p class="verify-bad">Chain BROKEN: {{ verify_message }}</p>
+    {% endif %}
+    <p class="muted">
+      Newest first. Showing {{ entries|length }} of {{ total }} matching event(s);
+      the chain itself holds {{ verify_entries }} entr{{ 'y' if verify_entries == 1 else 'ies' }}.
+    </p>
+
+    <form class="findings-toolbar" method="get" action="{{ url_for('audit_page') }}">
+      <div class="field">
+        <label for="a-action">action</label>
+        <select id="a-action" name="action">
+          <option value="">any</option>
+          {% for value in actions %}
+          <option value="{{ value }}" {% if action == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="a-user">user</label>
+        <select id="a-user" name="user">
+          <option value="">any</option>
+          {% for value in users %}
+          <option value="{{ value }}" {% if user_filter == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="a-limit">limit</label>
+        <input id="a-limit" type="number" name="limit" min="1" max="500" value="{{ limit }}">
+      </div>
+      <button class="run-btn" type="submit">filter</button>
+      <a class="mini" href="{{ url_for('audit_page') }}">reset</a>
+    </form>
+
+    {% if entries %}
+    <table class="finding-table">
+      <thead><tr><th>when</th><th>who</th><th>action</th><th>details</th><th>from</th></tr></thead>
+      <tbody>
+        {% for entry in entries %}
+        <tr>
+          <td class="mono">{{ entry.timestamp }}</td>
+          <td>{{ entry.user }}</td>
+          <td class="mono">{{ entry.action }}</td>
+          <td>{{ entry.details }}</td>
+          <td class="mono muted">{{ entry.ip }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No audit events match these filters.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. The chain is HMAC-signed; use <span class="mono">admin verify-audit</span> for an independent check.</footer>
+</body>
+</html>

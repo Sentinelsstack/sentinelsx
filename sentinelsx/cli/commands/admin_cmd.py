@@ -84,6 +84,30 @@ def add_parser(subparsers) -> None:
     verify.add_argument("--json", action="store_true", help="machine-readable output")
     verify.set_defaults(func=verify_audit_cmd)
 
+    prune = action.add_parser(
+        "prune",
+        help="delete findings older than N days (dry-run unless --yes)",
+    )
+    prune.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="cutoff in days on last_seen_at (fallback: discovered_at)",
+    )
+    prune.add_argument("--target", help="limit to targets starting with this prefix")
+    prune.add_argument(
+        "--only-dismissed",
+        action="store_true",
+        help="only delete false_positive/accepted/closed findings",
+    )
+    prune.add_argument("--yes", action="store_true", help="actually delete")
+    prune.add_argument(
+        "--vacuum", action="store_true", help="VACUUM the database after deleting"
+    )
+    prune.add_argument("--json", action="store_true", help="machine-readable report")
+    prune.set_defaults(func=prune_cmd)
+
 
 def run(args) -> int:
     """Dispatch to the chosen admin sub-action and return its exit code."""
@@ -215,6 +239,76 @@ def verify_audit_cmd(args) -> int:
     else:
         error(f"audit chain BROKEN: {message}")
     return 0 if ok else 1
+
+
+def prune_cmd(args) -> int:
+    """Delete findings whose last observation is older than the cutoff."""
+    import os
+    from datetime import datetime, timedelta, timezone
+
+    from ...core import database
+    from ...core.audit import log_event
+    from ...core.findings import prune_findings
+    from .._console import print_json, warn
+
+    days = int(args.older_than)
+    if days < 1:
+        error("--older-than must be at least 1 day")
+        return 2
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    try:
+        matched, deleted = prune_findings(
+            cutoff,
+            target=args.target,
+            only_dismissed=bool(args.only_dismissed),
+            dry_run=not args.yes,
+        )
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(str(exc))
+        return 1
+    payload: dict = {
+        "dry_run": not args.yes,
+        "older_than_days": days,
+        "cutoff": cutoff.isoformat(),
+        "target": args.target,
+        "only_dismissed": bool(args.only_dismissed),
+        "matched": matched,
+        "deleted": deleted,
+    }
+    if args.vacuum and args.yes:
+        try:
+            database.vacuum()
+            payload["vacuumed"] = True
+        except Exception as exc:  # noqa: BLE001 - the delete already succeeded
+            payload["vacuumed"] = False
+            payload["vacuum_error"] = str(exc)
+    if deleted:
+        actor = os.environ.get("USERNAME") or os.environ.get("USER") or "cli"
+        details = (
+            f"deleted {deleted} finding(s) older than {days}d "
+            f"(cutoff {cutoff.isoformat()})"
+            + (f" target {args.target}*" if args.target else "")
+            + (" only_dismissed" if args.only_dismissed else "")
+        )
+        try:
+            log_event(user=actor, action="findings.prune", details=details)
+            payload["audited"] = True
+        except Exception as exc:  # noqa: BLE001 - never fail a completed delete
+            payload["audited"] = False
+            payload["audit_error"] = str(exc)
+    if args.json:
+        print_json(payload)
+    elif args.yes:
+        success(
+            f"deleted {deleted} of {matched} matching finding(s) "
+            f"older than {days} day(s)"
+        )
+    else:
+        warn(
+            f"dry run: {matched} finding(s) would be deleted "
+            "(re-run with --yes to apply)"
+        )
+    return 0
 
 
 # -- helpers ---------------------------------------------------------------
