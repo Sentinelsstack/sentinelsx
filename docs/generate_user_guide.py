@@ -505,18 +505,25 @@ def build() -> Path:
         ),
         cmd_ref(
             "findings",
-            "Query the canonical findings table written by every module (with --save, and automatically by scan).",
-            "sentinelsx findings [filters]",
+            "Query and triage the canonical findings table written by every module (with --save, and automatically by scan).",
+            "sentinelsx findings [filters]   |   sentinelsx findings --id UUID --set-status STATUS",
             [
                 ["--summary", "Per-severity/per-module summary"],
                 ["--severity S", "info..critical"],
                 ["--module M / --category C", "scan|recon|webapp|password|defensive|..."],
+                ["--status S / --confidence C / --tag T", "Workflow filters (new..closed, confirmed/possible, label)"],
                 ["--target PREFIX", "Filter by target prefix"],
                 ["--limit N / --json", "Row cap / raw JSON"],
+                ["--id UUID | --all", "Selection for the triage actions below"],
+                ["--set-status S", "Move the selection through the legal transitions"],
+                ["--add-tag T / --remove-tag T", "Label findings (repeatable)"],
+                ["--assign OP / --unassign", "Set or clear the assignee"],
             ],
             [
                 "sentinelsx findings --summary\n"
-                "sentinelsx findings --severity high --module scan --limit 20"
+                "sentinelsx findings --severity high --module scan --limit 20\n"
+                "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli\n"
+                "sentinelsx findings --all --target 10.0.0.5 --assign alice"
             ],
         ),
         cmd_ref(
@@ -578,12 +585,14 @@ def build() -> Path:
         ),
         cmd_ref(
             "plugins",
-            "List plugins and their event subscriptions (plugin API: PLUGIN_META + setup(api); events after_scan/after_recon/after_webapp).",
-            "sentinelsx plugins [--dir PATH] [--json]",
+            "List plugins and their event subscriptions (plugin API v2: PLUGIN_META + setup(api); events after_scan/after_recon/after_webapp/after_password/after_defensive).",
+            "sentinelsx plugins [--dir PATH] [--json] [--check]",
             [
                 ["--dir PATH", "Override the plugin directory (default bundled plugins/, or SENTINELSX_PLUGIN_DIR)"],
+                ["--check", "Exit 1 when any plugin failed to load (CI gate)"],
+                ["--json", "Names, versions, API version, events, config keys, errors"],
             ],
-            ["sentinelsx plugins --json"],
+            ["sentinelsx plugins --json", "sentinelsx plugins --check"],
         ),
         cmd_ref(
             "report",
@@ -775,7 +784,7 @@ def build() -> Path:
                 ["Unknown-command / scan-refused exit 2", "Usage error, or scope check refused the target - widen the scope or pick another target"],
                 ["Resume hint with exit 130", "Scan was interrupted (Ctrl+C); resume with the printed token or --resume latest"],
                 ["\"no interrupted scan checkpoint\"", "No prior --resume run for this target; checkpoints are deleted on successful completion"],
-                ["Migrations notice on first run", "The findings DB schema upgrades itself (v2 to v3 adds run ids) - no action needed"],
+                ["Migrations notice on first run", "The findings DB schema upgrades itself in place (v3 to v4 adds CVSS source/vector, status, tags, confidence, first/last seen and assignee) - no action needed"],
             ],
             widths=[70 * mm, None],
         ),

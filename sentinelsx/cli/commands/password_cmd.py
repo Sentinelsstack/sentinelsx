@@ -291,6 +291,10 @@ def brute_cmd(args) -> int:
             )
             return 1
 
+    from ...core.plugins import emit, redact_secrets
+
+    emit("after_password", redact_secrets(result))
+
     if args.json:
         print_json(result)
         return 0

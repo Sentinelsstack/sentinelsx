@@ -80,6 +80,18 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Plugin API v2** (`core/plugins.py`): plugins now declare `api_version`
+  (v1 plugins keep loading unchanged; a plugin requiring a newer API is
+  refused with a clear error instead of failing mysteriously). New
+  `api.add_finding(...)` sink persists canonical findings attributed to
+  `plugin:<name>` (capped per emit, never carrying secrets), `api.config` /
+  `api.get()` expose a per-plugin `<module>.toml` / `.json` config (a
+  malformed config is reported without stopping the plugin), `api.emit()`
+  lets a plugin raise framework events, and two events were added
+  (`after_password`, `after_defensive`). `after_password` payloads are
+  redacted (`<redacted>` for password/token/secret keys) before a plugin sees
+  them. `sentinelsx plugins` shows the API version and config keys;
+  `--check` is a CI gate (exit 1 when a plugin fails to load).
 - **Findings model v2** (schema v4, migrated in place): findings now carry a
   real **CVSS v3.1** score computed from a vector (`core/cvss.py`, verified
   against the FIRST specification examples), the vector itself and its source

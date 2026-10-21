@@ -88,6 +88,11 @@ def run(args) -> int:
             )
             return 1
 
+    # plugins may inspect (and enrich) the assessment
+    from ...core.plugins import emit
+
+    emit("after_defensive", result)
+
     if args.json:
         print_json(result)
         return 0
