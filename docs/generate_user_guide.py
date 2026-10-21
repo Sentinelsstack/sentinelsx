@@ -743,6 +743,29 @@ def build() -> Path:
             "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5&offset=0\n"
             "curl -N http://127.0.0.1:5000/api/v1/jobs/<id>/stream"
         ),
+        h2("4.7 Findings browser and triage"),
+        p(
+            "The console's <font name='Courier'>/findings</font> page is a browser for the persisted findings table: "
+            "filter by severity, workflow status, module, target prefix and tag, then page through the results (pages "
+            "walk from newest to oldest). Viewers get a read-only table; operators and admins also get a per-row status "
+            "control."
+        ),
+        *bullets(
+            [
+                "Triage follows the same workflow transitions as the CLI: an illegal move is refused (HTTP 409) rather than "
+                "silently applied.",
+                "Every effective change is written to the HMAC-chained audit log as findings.triage, with the actor, the "
+                "finding id and the old -> new status (plus tag/assignee deltas). This covers CLI and API triage alike.",
+                "The control posts to /api/v1/findings/&lt;id&gt;/triage with status, add_tags, remove_tags, assignee or "
+                "clear_assignee. With --auth it needs an operator/admin session and the CSRF header (the page reads the "
+                "sx_csrf cookie for you); without --auth the local console stays trusted like every other action.",
+            ]
+        ),
+        code(
+            "curl -X POST http://127.0.0.1:5000/api/v1/findings/<id>/triage \\\n"
+            "  -H 'Content-Type: application/json' -H 'X-SX-CSRF: <sx_csrf cookie>' \\\n"
+            "  -d '{\"status\": \"confirmed\", \"add_tags\": [\"verified\"]}'"
+        ),
     ]
 
     # --------------------------------------------------------- 5. security

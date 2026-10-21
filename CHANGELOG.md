@@ -110,6 +110,20 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Findings browser in the console**: `/findings` lists the persisted table
+  with severity/status/module/target-prefix/tag filters and newest-first
+  paging. Viewers get a read-only table; operators and admins also get an
+  inline status control that posts to the triage API (reading the `sx_csrf`
+  cookie for the CSRF header).
+- **Triage API**: `POST /api/v1/findings/<id>/triage` accepts `status`,
+  `add_tags`, `remove_tags`, `assignee` and `clear_assignee`; it validates
+  workflow transitions (illegal move = 409), rejects unknown statuses and
+  malformed payloads (400), requires operator/admin under `--auth` (403 for
+  viewers, CSRF enforced) and returns the updated finding.
+- **Audited triage**: every effective triage change - CLI or API - is written
+  to the HMAC-chained audit log as `findings.triage` with the actor, finding
+  id, old -> new status and tag/assignee deltas. Auditing is best effort and
+  never blocks the mutation.
 - **Database-backed reports** (`report --from-db`): render JSON/HTML/PDF from
   the persisted findings with `--target/--module/--severity/--status/--tag/
   --limit/--title`, excluding findings an operator dismissed unless
