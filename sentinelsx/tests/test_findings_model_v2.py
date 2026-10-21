@@ -241,10 +241,15 @@ def test_schema_v4_migration_upgrades_a_v3_database(tmp_path: Path) -> None:
         assert expected <= columns
         with engine.connect() as connection:
             row = connection.execute(
-                text("SELECT status, first_seen_at, last_seen_at FROM findings")
+                text(
+                    "SELECT status, first_seen_at, last_seen_at, cvss "
+                    "FROM findings"
+                )
             ).one()
         assert row[0] == "new"
         assert row[1] is not None and row[2] is not None
+        # the old severity-derived score was a fabrication: it is cleared
+        assert row[3] is None
         # running it twice is a no-op (idempotent)
         with engine.begin() as connection:
             migration(connection)

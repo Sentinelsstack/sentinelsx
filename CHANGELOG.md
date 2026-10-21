@@ -76,10 +76,20 @@ All notable changes to SentinelsX are documented here. The format is based on
 - **`DEFAULT_CVSS` is gone**: findings used to get a severity-derived score
   (a missing `Referrer-Policy` header was reported as "CVSS 8.2"). A score is
   now only present when it can be computed from a vector, and the source is
-  recorded. Consumers that read `finding.cvss` must handle `None`.
+  recorded. The v4 migration clears the legacy fabricated scores so no
+  existing row keeps one. Consumers that read `finding.cvss` must handle
+  `None`.
 
 ### Added
 
+- **Web console operations**: `/healthz` (liveness/readiness: status, version,
+  uptime, database, job counters), `/metrics` (Prometheus text: job
+  started/finished/failed/cancelled/running counters, findings by severity and
+  status, cache invalidated by the database file so it never serves stale
+  counts) and a stable `/api/v1` JSON API (`version`, `findings` with the CLI
+  filters plus `limit`, single finding, jobs). `/healthz` and `/metrics` stay
+  reachable without a login and expose aggregate state only; the findings API
+  follows the auth guard. `JobManager` gained lifetime counters (`stats()`).
 - **Layered configuration** (`core/config.py`, `sentinelsx config`): settings
   merge from built-in documented defaults, the installed
   `config/settings.yaml`, the user settings file, a project `sentinelsx.yaml`

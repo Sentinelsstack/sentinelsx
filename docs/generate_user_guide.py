@@ -703,6 +703,26 @@ def build() -> Path:
                 "Every login, dispatch decision and plugin message lands in the HMAC-chained audit log (see 5.3).",
             ]
         ),
+        h2("4.6 Operations endpoints and the JSON API"),
+        p(
+            "<font name='Courier'>/healthz</font> is a liveness/readiness probe (status, version, uptime, database, job "
+            "counters) and <font name='Courier'>/metrics</font> exposes Prometheus counters (uptime, jobs started/finished/"
+            "failed/cancelled/running, findings by severity and status). Both stay reachable without a login, but they only "
+            "return aggregate state - never findings, targets or credentials. The metrics cache follows the database file, "
+            "so a scan finishing between two scrapes is reflected on the next one."
+        ),
+        p(
+            "Authenticated automation can use the stable JSON API under <font name='Courier'>/api/v1</font>: "
+            "<font name='Courier'>/api/v1/version</font> (discovery), <font name='Courier'>/api/v1/findings</font> "
+            "(the same filters as the findings command plus <i>limit</i>, status, confidence and tag), "
+            "<font name='Courier'>/api/v1/findings/&lt;id&gt;</font>, and <font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> "
+            "for background job state and output. With --auth these endpoints require the session cookie; without it they "
+            "behave like the local console."
+        ),
+        code(
+            "curl -s http://127.0.0.1:5000/healthz\n"
+            "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5"
+        ),
     ]
 
     # --------------------------------------------------------- 5. security

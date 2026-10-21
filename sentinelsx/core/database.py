@@ -145,6 +145,7 @@ def _migration_v3_v4(conn: Any) -> None:
     if not inspector.has_table("findings"):
         return  # fresh table created by create_all already has the columns
     existing = {c["name"] for c in inspector.get_columns("findings")}
+    legacy_rows = "cvss_source" not in existing
     new_columns = {
         "cvss_vector": "VARCHAR(128)",
         "cvss_source": "VARCHAR(16) DEFAULT 'none'",
@@ -178,6 +179,11 @@ def _migration_v3_v4(conn: Any) -> None:
             "WHERE last_seen_at IS NULL"
         )
     )
+    if legacy_rows:
+        # Pre-v4 scores were fabricated from the severity (a missing header
+        # scored 8.2).  They are not measurements: clear them so no report
+        # presents an invented score.  New findings carry a real vector.
+        conn.execute(sqlalchemy_text("UPDATE findings SET cvss = NULL"))
 
 
 _MIGRATIONS[3] = _migration_v3_v4

@@ -9,14 +9,115 @@ shown as preformatted text.
 from __future__ import annotations
 
 import shlex
+import threading
+import time
 from typing import Any
 
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, Response, g, jsonify, render_template, request
 
 from ..core.utils import resource_path
 from ..modules.exploit import get_exploit_manager
 from ._runner import ALLOWED_COMMANDS, run_cli_args
 from .jobs import get_job_manager
+
+#: Creation time of the process (for the uptime metric).
+_STARTED_AT = time.time()
+
+#: Cache for the (relatively expensive) findings aggregation: ``{"at", "stamp",
+#: "data"}``.  The stamp is the database file's mtime/size, so a write
+#: invalidates the cache immediately instead of serving stale metrics.
+_FINDINGS_CACHE: dict[str, Any] = {
+    "at": 0.0,
+    "stamp": None,
+    "data": None,
+    "lock": threading.Lock(),
+}
+_FINDINGS_TTL = 10.0
+
+
+def _db_stamp() -> tuple[int, int] | None:
+    """Fingerprint of the findings database file (``None`` when unavailable)."""
+    try:
+        from ..core.utils import data_path
+
+        stat = data_path("data", "sentinelsx.db").stat()
+        return (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return None
+
+
+#: Version of the JSON API served under ``/api/v1``.
+API_VERSION = "v1"
+
+
+def _database_health() -> tuple[bool, str]:
+    """Return ``(healthy, status)`` for the findings database."""
+    try:
+        from sqlalchemy import text
+
+        from ..core import database
+
+        if database.SessionLocal is None:
+            database.init_db()
+        session = database.get_session()
+        try:
+            session.execute(text("SELECT 1"))
+        finally:
+            session.close()
+        return True, "ok"
+    except Exception as exc:  # noqa: BLE001 - a probe must never raise
+        return False, type(exc).__name__
+
+
+def _findings_summary(ttl: float = _FINDINGS_TTL) -> dict[str, Any]:
+    """Aggregate finding counts by severity and workflow status (cached).
+
+    The cache is invalidated when the database file changes, so a scan that
+    finishes between two scrapes is reflected on the next one.
+    """
+    now = time.time()
+    stamp = _db_stamp()
+    with _FINDINGS_CACHE["lock"]:
+        cached = _FINDINGS_CACHE["data"]
+        if (
+            cached is not None
+            and stamp is not None
+            and stamp == _FINDINGS_CACHE["stamp"]
+            and now - float(_FINDINGS_CACHE["at"]) < ttl
+        ):
+            return cached
+    data: dict[str, Any] = {"total": 0, "by_severity": {}, "by_status": {}}
+    try:
+        from sqlalchemy import func, select
+
+        from ..core import database
+
+        if database.SessionLocal is None:
+            database.init_db()
+        session = database.get_session()
+        try:
+            record = database.FindingRecord
+            for value, count in session.execute(
+                select(record.severity, func.count()).group_by(record.severity)
+            ).all():
+                data["by_severity"][str(value or "info")] = int(count)
+            for value, count in session.execute(
+                select(record.status, func.count()).group_by(record.status)
+            ).all():
+                data["by_status"][str(value or "new")] = int(count)
+            data["total"] = int(
+                session.execute(select(func.count()).select_from(record)).scalar() or 0
+            )
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - metrics must still render
+        pass
+    with _FINDINGS_CACHE["lock"]:
+        _FINDINGS_CACHE["at"] = now
+        _FINDINGS_CACHE["stamp"] = stamp
+        _FINDINGS_CACHE["data"] = data
+    return data
+
 
 #: Curated form fields per command. Each entry: flag, label, kind, extra opts.
 FORMS: dict[str, list[dict[str, Any]]] = {
@@ -249,6 +350,162 @@ def create_app(auth: Any = None) -> Flask:
     def _role() -> str | None:
         """Authenticated role name for this request (None = auth disabled)."""
         return getattr(g, "sx_role", None) if auth is not None else None
+
+    # -- operations --------------------------------------------------------
+
+    @app.get("/healthz")
+    def healthz() -> Any:
+        """Liveness/readiness probe (no secrets, aggregate state only)."""
+        from .. import __version__
+
+        ok, database_status = _database_health()
+        payload = {
+            "status": "ok" if ok else "degraded",
+            "version": __version__,
+            "uptime_seconds": int(time.time() - _STARTED_AT),
+            "database": database_status,
+            "auth": auth is not None,
+            "jobs": get_job_manager().stats(),
+        }
+        return jsonify(payload), (200 if ok else 503)
+
+    @app.get("/metrics")
+    def metrics() -> Any:
+        """Prometheus text exposition (aggregate counters only)."""
+        from .. import __version__
+
+        stats = get_job_manager().stats()
+        summary = _findings_summary()
+        lines = [
+            "# HELP sentinelsx_up Uptime in seconds.",
+            "# TYPE sentinelsx_up gauge",
+            "sentinelsx_up 1",
+            "# HELP sentinelsx_info Build information.",
+            "# TYPE sentinelsx_info gauge",
+            f'sentinelsx_info{{version="{__version__}",api="{API_VERSION}"}} 1',
+            "# HELP sentinelsx_uptime_seconds Uptime in seconds.",
+            "# TYPE sentinelsx_uptime_seconds gauge",
+            f"sentinelsx_uptime_seconds {int(time.time() - _STARTED_AT)}",
+            "# HELP sentinelsx_jobs_started_total Jobs submitted since start.",
+            "# TYPE sentinelsx_jobs_started_total counter",
+            f"sentinelsx_jobs_started_total {stats['started_total']}",
+            "# HELP sentinelsx_jobs_finished_total Jobs that finished since start.",
+            "# TYPE sentinelsx_jobs_finished_total counter",
+            f"sentinelsx_jobs_finished_total {stats['finished_total']}",
+            "# HELP sentinelsx_jobs_failed_total Jobs that failed since start.",
+            "# TYPE sentinelsx_jobs_failed_total counter",
+            f"sentinelsx_jobs_failed_total {stats['failed_total']}",
+            "# HELP sentinelsx_jobs_cancelled_total Jobs cancelled since start.",
+            "# TYPE sentinelsx_jobs_cancelled_total counter",
+            f"sentinelsx_jobs_cancelled_total {stats['cancelled_total']}",
+            "# HELP sentinelsx_jobs_running Jobs currently running.",
+            "# TYPE sentinelsx_jobs_running gauge",
+            f"sentinelsx_jobs_running {stats['running']}",
+            "# HELP sentinelsx_findings_total Persisted findings.",
+            "# TYPE sentinelsx_findings_total gauge",
+            f"sentinelsx_findings_total {summary['total']}",
+            "# HELP sentinelsx_findings Findings by severity.",
+            "# TYPE sentinelsx_findings gauge",
+        ]
+        for severity, count in sorted(summary["by_severity"].items()):
+            lines.append(f'sentinelsx_findings{{severity="{severity}"}} {count}')
+        lines += [
+            "# HELP sentinelsx_findings_by_status Findings by workflow status.",
+            "# TYPE sentinelsx_findings_by_status gauge",
+        ]
+        for status, count in sorted(summary["by_status"].items()):
+            lines.append(f'sentinelsx_findings_by_status{{status="{status}"}} {count}')
+        return Response("\n".join(lines) + "\n", mimetype="text/plain; version=0.0.4")
+
+    # -- JSON API v1 -------------------------------------------------------
+
+    @app.get("/api/v1/version")
+    def api_v1_version() -> Any:
+        """API discovery: version and the stable endpoint list."""
+        from .. import __version__
+
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "version": __version__,
+                "endpoints": [
+                    "/api/v1/version",
+                    "/api/v1/findings",
+                    "/api/v1/findings/<id>",
+                    "/api/v1/jobs",
+                    "/api/v1/jobs/<id>",
+                ],
+                "health": "/healthz",
+                "metrics": "/metrics",
+            }
+        )
+
+    @app.get("/api/v1/findings")
+    def api_v1_findings() -> Any:
+        """Query persisted findings (same filters as ``sentinelsx findings``)."""
+        from ..core.findings import load_findings
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "100"))
+        except ValueError:
+            return jsonify({"error": "limit must be an integer"}), 400
+        limit = max(0, min(limit, 1000))
+        try:
+            findings = load_findings(
+                module=args.get("module"),
+                severity=args.get("severity"),
+                target=args.get("target"),
+                category=args.get("category"),
+                limit=limit,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}), 500
+        status = args.get("status")
+        if status:
+            findings = [f for f in findings if f.status == status]
+        confidence = args.get("confidence")
+        if confidence:
+            findings = [f for f in findings if f.confidence == confidence]
+        tag = args.get("tag")
+        if tag:
+            findings = [f for f in findings if tag in (f.tags or [])]
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "count": len(findings),
+                "findings": [f.to_dict() for f in findings],
+            }
+        )
+
+    @app.get("/api/v1/findings/<finding_id>")
+    def api_v1_finding(finding_id: str) -> Any:
+        """One finding by id (includes evidence and raw module data)."""
+        from ..core.findings import get_finding
+
+        finding = get_finding(finding_id)
+        if finding is None:
+            return jsonify({"api": API_VERSION, "error": "no such finding"}), 404
+        return jsonify({"api": API_VERSION, "finding": finding.to_dict()})
+
+    @app.get("/api/v1/jobs")
+    def api_v1_jobs() -> Any:
+        """Versioned alias of the job list."""
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "stats": get_job_manager().stats(),
+                "jobs": [job.snapshot() for job in get_job_manager().list()],
+            }
+        )
+
+    @app.get("/api/v1/jobs/<job_id>")
+    def api_v1_job(job_id: str) -> Any:
+        """Versioned alias of one job snapshot (output included)."""
+        job = get_job_manager().get(job_id)
+        if job is None:
+            return jsonify({"api": API_VERSION, "error": "no such job"}), 404
+        return jsonify({"api": API_VERSION, "job": job.snapshot()})
 
     @app.get("/")
     def index() -> str:

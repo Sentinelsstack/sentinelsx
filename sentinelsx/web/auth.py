@@ -68,7 +68,14 @@ class AuthConfig:
     admin_password: str | None = None  # bootstrap admin (used once at startup)
     exempt_paths: frozenset[str] = field(
         default_factory=lambda: frozenset(
-            {"/login", "/api/login", "/api/logout"}
+            {
+                "/login",
+                "/api/login",
+                "/api/logout",
+                # probes: aggregate-only, no findings or credentials
+                "/healthz",
+                "/metrics",
+            }
         )
     )
 

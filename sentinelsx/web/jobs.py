@@ -140,6 +140,11 @@ class JobManager:
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._lock = threading.Lock()
         self._runner = runner
+        #: Lifetime counters (history is capped, these are not).
+        self._started_total = 0
+        self._finished_total = 0
+        self._failed_total = 0
+        self._cancelled_total = 0
 
     # -- API ---------------------------------------------------------------
 
@@ -148,6 +153,7 @@ class JobManager:
         job = Job(command, argv)
         with self._lock:
             self._jobs[job.id] = job
+            self._started_total += 1
             while len(self._jobs) > MAX_HISTORY:
                 self._jobs.popitem(last=False)
         self._pool.submit(self._execute, job)
@@ -160,6 +166,24 @@ class JobManager:
     def list(self) -> list[Job]:
         """Return every job, newest first."""
         return list(reversed(self._jobs.values()))
+
+    def stats(self) -> dict[str, int]:
+        """Job counts for the health/metrics endpoints (never raises)."""
+        with self._lock:
+            jobs = list(self._jobs.values())
+            return {
+                "history": len(jobs),
+                "queued": sum(1 for j in jobs if j.status == "queued"),
+                "running": sum(1 for j in jobs if j.status == "running"),
+                "finished": sum(1 for j in jobs if j.status == "finished"),
+                "failed": sum(1 for j in jobs if j.status == "failed"),
+                "cancelled": sum(1 for j in jobs if j.status == "cancelled"),
+                "started_total": self._started_total,
+                "finished_total": self._finished_total,
+                "failed_total": self._failed_total,
+                "cancelled_total": self._cancelled_total,
+            }
+
 
     def cancel(self, job_id: str) -> bool:
         """Cancel a queued job (or flag a running one for cooperative abort)."""
@@ -186,12 +210,18 @@ class JobManager:
         try:
             exit_code = runner(job) or 0
             job.mark_finished(exit_code)
+            with self._lock:
+                self._finished_total += 1
         except _Cancelled:
             job.status = "cancelled"
             job.finished_at = time.time()
             job.exit_code = None
+            with self._lock:
+                self._cancelled_total += 1
         except Exception as exc:  # noqa: BLE001 - a job failure is data, not a crash
             job.mark_finished(1, error=f"{type(exc).__name__}: {exc}")
+            with self._lock:
+                self._failed_total += 1
 
 
 def run_cli_job(job: Job) -> int:
