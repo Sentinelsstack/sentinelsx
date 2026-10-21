@@ -14,6 +14,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
 from . import database as _database
@@ -49,6 +50,34 @@ STATUS_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "false_positive": ("new", "closed"),
     "closed": ("new",),
 }
+
+#: Statuses that mean "a human decided this needs no action": triage-aware
+#: gating (CI, diff) and the web console treat their findings as suppressed.
+TRIAGED_AWAY = ("false_positive", "accepted", "closed")
+
+#: Columns of the CSV export (stable order, spreadsheet-friendly).
+EXPORT_COLUMNS = (
+    "id",
+    "module",
+    "category",
+    "title",
+    "severity",
+    "cvss",
+    "cvss_source",
+    "cvss_vector",
+    "confidence",
+    "status",
+    "target",
+    "port",
+    "tags",
+    "cwe",
+    "assignee",
+    "occurrence_count",
+    "first_seen_at",
+    "last_seen_at",
+    "discovered_at",
+    "fingerprint",
+)
 
 
 def _utcnow_iso() -> str:
@@ -233,12 +262,64 @@ def dedupe(findings: Iterable[Finding]) -> list[Finding]:
 _LAST_PERSIST_ERROR: str | None = None
 
 
+def _merge_duplicates(findings: Iterable[Finding]) -> list[Finding]:
+    """Collapse observations that share a :attr:`Finding.fingerprint`.
+
+    A single run can report the same issue more than once (for example the
+    same header checked by two probes). Storing that as several rows inflates
+    every count, so identical fingerprints are merged here instead: the
+    severity is the worst observed, tags/references are unioned, the newest
+    ``last_seen_at`` wins and ``occurrence_count`` records how many
+    observations were folded together. Findings from *different* runs are
+    never merged - baseline diffing depends on one row per run.
+    """
+    merged: dict[str, Finding] = {}
+    for finding in findings:
+        current = merged.get(finding.fingerprint)
+        if current is None:
+            merged[finding.fingerprint] = finding
+        else:
+            merged[finding.fingerprint] = _merge_pair(current, finding)
+    return list(merged.values())
+
+
+def _merge_pair(current: Finding, other: Finding) -> Finding:
+    """Combine two observations of one issue without losing information."""
+    from dataclasses import replace
+
+    tags = list(dict.fromkeys([*(current.tags or []), *(other.tags or [])]))
+    references = list(
+        dict.fromkeys([*(current.references or []), *(other.references or [])])
+    )
+    severity = current.severity
+    if SEVERITY_RANK.get(other.severity, 0) > SEVERITY_RANK.get(severity, 0):
+        severity = other.severity
+    evidence = current.evidence or ""
+    if len(other.evidence or "") > len(evidence):
+        evidence = other.evidence
+    return replace(
+        current,
+        severity=severity,
+        evidence=evidence,
+        tags=tags,
+        references=references,
+        cwe=current.cwe or other.cwe,
+        last_seen_at=max(current.last_seen_at or "", other.last_seen_at or ""),
+        occurrence_count=(current.occurrence_count or 1)
+        + (other.occurrence_count or 1),
+    )
+
+
 def save_findings(findings: Iterable[Finding], run_id: int | None = None) -> int:
     """Persist findings into the ``findings`` table. Returns rows written.
 
     *run_id* records the producing run (e.g. ``scans.id``) so consecutive
     runs of a target can be diffed later. Never raises: a findings regression
     should not take down a running scan/CLI command.
+
+    Duplicate observations *within this call* (same :attr:`Finding.fingerprint`)
+    collapse into one row with ``occurrence_count`` set, so the return value is
+    the number of distinct issues stored rather than the number passed in.
 
     A *failure* returns ``-1`` (not ``0``) so callers can tell "nothing to
     save" from "the database refused the write" - the reason is available via
@@ -251,12 +332,15 @@ def save_findings(findings: Iterable[Finding], run_id: int | None = None) -> int
             _database.init_db()
         session = _database.get_session()
         try:
-            count = 0
-            for finding in findings:
-                session.add(_database.FindingRecord.from_finding(finding, run_id))
-                count += 1
+            unique = _merge_duplicates(findings)
+            session.add_all(
+                [
+                    _database.FindingRecord.from_finding(finding, run_id)
+                    for finding in unique
+                ]
+            )
             session.commit()
-            return count
+            return len(unique)
         finally:
             session.close()
     except Exception as exc:  # noqa: BLE001 - persistence must never abort the tool
@@ -267,6 +351,109 @@ def save_findings(findings: Iterable[Finding], run_id: int | None = None) -> int
 def last_persistence_error() -> str | None:
     """Return the reason of the last failed :func:`save_findings` call."""
     return _LAST_PERSIST_ERROR
+
+
+def latest_status_by_fingerprint(
+    fingerprints: Iterable[str], chunk: int = 400
+) -> dict[str, str]:
+    """Return the newest workflow status of each issue fingerprint.
+
+    Triage happens on a persisted row, but the same issue can be observed by
+    later runs (a new row with status ``new``).  Gating therefore asks "has an
+    operator already decided about this issue?" rather than "is this run's row
+    triaged?".  Later rows win, so re-opening a finding takes effect.
+
+    Never raises: on a database problem the caller simply sees no overrides.
+    """
+    wanted = [fp for fp in dict.fromkeys(fingerprints) if fp]
+    if not wanted:
+        return {}
+    try:
+        from sqlalchemy import select
+
+        if _database.SessionLocal is None:
+            _database.init_db()
+        record = _database.FindingRecord
+        statuses: dict[str, str] = {}
+        session = _database.get_session()
+        try:
+            for start in range(0, len(wanted), chunk):
+                batch = wanted[start : start + chunk]
+                rows = session.execute(
+                    select(record.fingerprint, record.status)
+                    .where(record.fingerprint.in_(batch))
+                    .order_by(record.discovered_at.asc())
+                ).all()
+                for fingerprint, status in rows:
+                    statuses[fingerprint] = status or "new"
+        finally:
+            session.close()
+        return statuses
+    except Exception as exc:  # noqa: BLE001 - gating must not crash on a DB hiccup
+        _LAST_PERSIST_ERROR = f"{type(exc).__name__}: {exc}"
+        return {}
+
+
+def split_triaged(
+    findings: Iterable[Finding],
+    statuses: dict[str, str] | None = None,
+) -> tuple[list[Finding], list[Finding]]:
+    """Split *findings* into ``(active, triaged_away)``.
+
+    A finding is triaged away when an operator marked any observation of that
+    issue ``false_positive``/``accepted``/``closed``.  Callers can pass a
+    precomputed :func:`latest_status_by_fingerprint` map to avoid one query
+    per item; fresh findings without a persisted row fall back to their own
+    ``status`` field.
+    """
+    items = list(findings)
+    if statuses is None:
+        statuses = latest_status_by_fingerprint(f.fingerprint for f in items)
+    active: list[Finding] = []
+    suppressed: list[Finding] = []
+    for finding in items:
+        status = statuses.get(finding.fingerprint, finding.status)
+        if status in TRIAGED_AWAY:
+            suppressed.append(finding)
+        else:
+            active.append(finding)
+    return active, suppressed
+
+
+def export_findings(
+    findings: Iterable[Finding],
+    path: str | Path,
+    fmt: str = "jsonl",
+) -> int:
+    """Write *findings* to *path* as JSON Lines or CSV; returns rows written.
+
+    JSONL keeps the full canonical record (including ``raw`` evidence) and is
+    the format to script against; CSV has a stable column set for spreadsheets
+    with list fields joined by ``;``.
+    """
+    items = list(findings)
+    target = Path(path)
+    fmt = (fmt or "jsonl").lower()
+    if fmt == "jsonl":
+        with target.open("w", encoding="utf-8") as handle:
+            for finding in items:
+                handle.write(
+                    json.dumps(finding.to_dict(), ensure_ascii=False) + "\n"
+                )
+    elif fmt == "csv":
+        import csv
+
+        with target.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=EXPORT_COLUMNS)
+            writer.writeheader()
+            for finding in items:
+                row = finding.to_dict()
+                row["tags"] = ";".join(finding.tags or [])
+                row["cwe"] = ";".join(finding.cwe or [])
+                writer.writerow({key: row.get(key) for key in EXPORT_COLUMNS})
+    else:
+        raise ValueError(f"unknown export format {fmt!r} (expected jsonl or csv)")
+    return len(items)
 
 
 def load_runs(

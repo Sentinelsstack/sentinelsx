@@ -59,6 +59,17 @@ def add_parser(subparsers) -> None:
         "--limit", type=int, default=100, metavar="N", help="max rows (default 100)"
     )
     parser.add_argument("--json", action="store_true", help="print raw JSON output")
+    parser.add_argument(
+        "--export",
+        metavar="PATH",
+        help="write the selected findings to PATH instead of printing them",
+    )
+    parser.add_argument(
+        "--format",
+        choices=["jsonl", "csv"],
+        default="jsonl",
+        help="export format (default: jsonl; csv has a stable column set)",
+    )
     # -- triage (mutations) --------------------------------------------------
     triage = parser.add_argument_group("triage")
     triage.add_argument(
@@ -151,6 +162,9 @@ def run(args) -> int:
             getattr(args, "unassign", False),
         )
     ):
+        if getattr(args, "export", None):
+            error("--export applies to listing, not to triage actions")
+            return 2
         return _triage(args)
 
     try:
@@ -176,6 +190,19 @@ def run(args) -> int:
     tag = getattr(args, "tag", None)
     if tag:
         findings = [f for f in findings if tag in (f.tags or [])]
+
+    export_path = getattr(args, "export", None)
+    if export_path:
+        from ...core.findings import export_findings
+
+        fmt = getattr(args, "format", "jsonl")
+        try:
+            written = export_findings(findings, export_path, fmt)
+        except (OSError, ValueError) as exc:
+            error(f"could not write {export_path}: {exc}")
+            return 1
+        success(f"exported {written} finding(s) to {export_path} ({fmt})")
+        return 0
 
     if args.json:
         print_json([f.to_dict() for f in findings])

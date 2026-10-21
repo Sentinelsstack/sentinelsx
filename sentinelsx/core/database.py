@@ -22,6 +22,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -81,7 +82,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -187,6 +188,38 @@ def _migration_v3_v4(conn: Any) -> None:
 
 
 _MIGRATIONS[3] = _migration_v3_v4
+
+
+def _migration_v4_v5(conn: Any) -> None:
+    """Add composite indexes for triage, diffing, reports and the API.
+
+    ``findings`` grows by one row per issue per run, so the filters the CLI and
+    the console apply (target+module+status, fingerprint ordered by time,
+    severity+status) deserve covering indexes. ``IF NOT EXISTS`` keeps the
+    migration idempotent and harmless on a freshly created schema, where
+    ``create_all`` already produced them.
+    """
+    conn.execute(
+        sqlalchemy_text(
+            "CREATE INDEX IF NOT EXISTS ix_findings_target_module_status "
+            "ON findings (target, module, status)"
+        )
+    )
+    conn.execute(
+        sqlalchemy_text(
+            "CREATE INDEX IF NOT EXISTS ix_findings_fingerprint_seen "
+            "ON findings (fingerprint, discovered_at)"
+        )
+    )
+    conn.execute(
+        sqlalchemy_text(
+            "CREATE INDEX IF NOT EXISTS ix_findings_severity_status "
+            "ON findings (severity, status)"
+        )
+    )
+
+
+_MIGRATIONS[4] = _migration_v4_v5
 
 
 def _apply_migrations(engine: Any) -> None:
@@ -397,6 +430,14 @@ class FindingRecord(Base):
     """
 
     __tablename__ = "findings"
+    #: Composite indexes for the hot queries: run diffing / triage lookups
+    #: (target+module+status, fingerprint+time), dashboards and the API
+    #: (severity+status).  Kept in sync by migration v4 -> v5.
+    __table_args__ = (
+        Index("ix_findings_target_module_status", "target", "module", "status"),
+        Index("ix_findings_fingerprint_seen", "fingerprint", "discovered_at"),
+        Index("ix_findings_severity_status", "severity", "status"),
+    )
 
     id = Column(String(36), primary_key=True)  # finding UUID (not the row PK)
     module = Column(String(32), nullable=False, index=True)

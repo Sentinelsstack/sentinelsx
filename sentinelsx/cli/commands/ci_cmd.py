@@ -56,6 +56,14 @@ def add_parser(subparsers) -> None:
     parser.add_argument(
         "--output", metavar="PATH", help="write the --format output to a file"
     )
+    parser.add_argument(
+        "--respect-triage",
+        action="store_true",
+        help=(
+            "drop findings whose persisted fingerprint an operator already "
+            "triaged away (false_positive/accepted/closed) before gating"
+        ),
+    )
     parser.set_defaults(func=run)
 
 
@@ -94,6 +102,22 @@ def run(args) -> int:
             return 2
         success("no findings found in the input")
         return 0
+
+    suppressed = 0
+    if getattr(args, "respect_triage", False):
+        from ...core.findings import split_triaged
+
+        findings, triaged = split_triaged(findings)
+        suppressed = len(triaged)
+        if suppressed:
+            console.print(
+                f"[dim]respect-triage: {suppressed} finding(s) already triaged "
+                "away are excluded[/dim]"
+            )
+        if not findings:
+            _emit(args.format, args.output, findings)
+            success(f"all {suppressed} finding(s) were already triaged away")
+            return 0
 
     summary = summarize(findings)
     _emit(args.format, args.output, findings)

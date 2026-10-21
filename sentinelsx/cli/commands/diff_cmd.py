@@ -48,6 +48,14 @@ def add_parser(subparsers) -> None:
             "(for gating pipelines; default: report only)"
         ),
     )
+    parser.add_argument(
+        "--include-triaged",
+        action="store_true",
+        help=(
+            "gate on findings an operator already triaged away "
+            "(false_positive/accepted/closed); by default they are suppressed"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
     parser.set_defaults(func=run)
 
@@ -65,8 +73,19 @@ def run(args) -> int:
         error(f"could not diff: {exc}")
         return 1
 
+    from ...core.findings import SEVERITY_RANK, normalise_severity, split_triaged
+
+    included = result.added
+    suppressed = 0
+    if not getattr(args, "include_triaged", False):
+        included, triaged = split_triaged(result.added)
+        suppressed = len(triaged)
+
     if args.json:
-        print_json(result.stats())
+        stats = result.stats()
+        stats["gated_added"] = len(included)
+        stats["suppressed_triaged"] = suppressed
+        print_json(stats)
     else:
         section(f"Findings diff for {result.target}")
         if result.current_run is None:
@@ -87,18 +106,22 @@ def run(args) -> int:
         _print_added(result.added)
         _print_resolved(result.resolved)
         console.print(f"[dim]unchanged: {result.unchanged}[/dim]")
+        if suppressed:
+            console.print(
+                f"[dim]suppressed: {suppressed} added finding(s) already "
+                "triaged away (--include-triaged to gate on them)[/dim]"
+            )
 
     # -- gating -----------------------------------------------------------
     if args.fail_on == "none":
         return 0
-    from ...core.findings import SEVERITY_RANK, normalise_severity
 
     threshold = SEVERITY_RANK[normalise_severity(args.fail_on)]
-    worst = result.worst_added_rank()
+    worst = max((f.rank() for f in included), default=-1)
     if worst >= threshold:
         console.print(
             f"[red]fail: new findings at or above {args.fail_on!r} "
-            f"({len(result.added)} added)[/red]"
+            f"({len(included)} added)[/red]"
         )
         return 2
     if not args.json:
