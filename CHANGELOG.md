@@ -8,6 +8,11 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Console background jobs never started**: the click handler set
+  `bgBtn.disabled`, but its parameter is `btn`; the resulting
+  `ReferenceError` aborted the request before it was sent. The handler now
+  disables the right button, and background output follows SSE with a polling
+  fallback (see Added).
 - **Report-diff gating was inert**: `diff --old/--new --fail-on` always exited
   0 (the flag only worked in run-diff mode). It now fails on new *and*
   severity-escalated findings, and the JSON output includes the gate verdict.
@@ -110,6 +115,18 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Alerts**: `sentinelsx notify --webhook URL [--min-severity high]
+  [--status S] [--module M] [--target PREFIX] [--limit N] [--timeout S]
+  [--dry-run] [--json]` POSTs a compact JSON envelope of actionable findings
+  (worst first). Triaged-away findings are skipped unless `--status` names a
+  state; evidence and raw module payloads are never included. Defaults live
+  under `notifications.*` (`webhook_url`, `min_severity`, `timeout`), redirects
+  are refused, and successful deliveries append a `findings.notify` audit
+  event. Missing/invalid webhooks exit 2, delivery failures exit 1.
+- **Live background jobs in the console**: job output and status now follow
+  `GET /api/jobs/<id>/stream` via `EventSource`, with an automatic polling
+  fallback when the stream fails or a proxy buffers it. The final snapshot
+  still supplies argv, errors and the exit code.
 - **API tokens for automation** (schema v6): `sentinelsx admin create-token
   --username USER [--name ci] [--days 30]` issues a high-entropy `sx_...`
   credential shown once; only its SHA-256 digest is stored. Tokens inherit the

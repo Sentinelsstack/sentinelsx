@@ -533,6 +533,26 @@ def build() -> Path:
             ],
         ),
         cmd_ref(
+            "notify",
+            "POST high-signal findings to an http(s) webhook for cron/CI alerting. Evidence and raw module payloads are never included.",
+            "sentinelsx notify --webhook URL [options]",
+            [
+                ["--webhook URL", "Endpoint (default: notifications.webhook_url)"],
+                ["--min-severity S", "Include S and worse (default: high)"],
+                ["--status S", "Only this workflow state (default: skip dismissed)"],
+                ["--module M / --target PREFIX", "Narrow the corpus"],
+                ["--limit N / --timeout S", "Cap findings (100) / request timeout"],
+                ["--dry-run", "Print the exact JSON payload; send nothing"],
+                ["--json", "Machine-readable result"],
+            ],
+            [
+                "sentinelsx notify --webhook https://alerts.example/hook --min-severity critical\n"
+                "sentinelsx notify --dry-run --min-severity high\n"
+                "sentinelsx notify --webhook https://alerts.example/hook --status confirmed"
+            ],
+            note="triaged-away findings are skipped unless --status names the state.",
+        ),
+        cmd_ref(
             "diff",
             "Baseline diffing - either the two most recent persisted runs of a target, or two report files.",
             "sentinelsx diff --target T   |   sentinelsx diff --old A.json --new B.json",
@@ -861,6 +881,43 @@ def build() -> Path:
             "note alone counts as an audited update and leaves the status untouched. Assignees can be filtered with "
             "<font name='Courier'>--assignee</font> and the <i>assignee</i> query parameter on the list, summary, export "
             "and page endpoints."
+        ),
+    ]
+
+    # ------------------------------------------------- 4.10 alerts + live jobs
+    story += [
+        h2("4.10 Alerts and live background jobs"),
+        p(
+            "<font name='Courier'>sentinelsx notify</font> is the opt-in alerting path for cron and CI. It selects "
+            "findings at or above <font name='Courier'>--min-severity</font> (default high) and POSTs a compact JSON "
+            "envelope to an http(s) webhook. Triaged-away findings (false_positive / accepted / closed) are skipped "
+            "unless <font name='Courier'>--status</font> names a state explicitly, so triage also silences alerts. "
+            "The payload carries identity, classification, target, CVSS/CWE, tags, references, remediation and "
+            "timestamps - never the evidence text or raw module data, which may contain credentials."
+        ),
+        p(
+            "Configure a default endpoint and threshold in <font name='Courier'>settings.yaml</font> "
+            "(<i>notifications.webhook_url</i>, <i>notifications.min_severity</i>, <i>notifications.timeout</i>); "
+            "<font name='Courier'>--webhook</font>/<font name='Courier'>--min-severity</font>/"
+            "<font name='Courier'>--timeout</font> override it. <font name='Courier'>--dry-run</font> prints the exact "
+            "JSON payload without network traffic, which is the safe way to validate a receiver. Redirects are refused "
+            "so the payload cannot be bounced to another host, and only the scheme/host/path of the webhook is printed "
+            "and audited (query strings often hold tokens). A successful delivery appends a "
+            "<i>findings.notify</i> audit event; connection/HTTP failures exit 1, a missing or non-http(s) webhook "
+            "exits 2, and nothing to notify exits 0."
+        ),
+        p(
+            "The console's background-run buttons now follow the job over Server-Sent Events "
+            "(<font name='Courier'>/api/jobs/&lt;id&gt;/stream</font>): output lines and status changes appear as they "
+            "happen instead of on a polling tick. The final snapshot still supplies the argv line and exit code; if "
+            "the stream cannot be opened or a proxy buffers it, the page falls back to the classic polling loop "
+            "automatically."
+        ),
+        code(
+            "sentinelsx notify --dry-run --min-severity critical\n"
+            "sentinelsx notify --webhook https://alerts.example/hook --min-severity high --json\n"
+            "sentinelsx notify --webhook https://alerts.example/hook --status confirmed --limit 50\n"
+            "sentinelsx config show notifications.min_severity"
         ),
     ]
 
