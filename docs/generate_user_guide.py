@@ -679,7 +679,7 @@ def build() -> Path:
         cmd_ref(
             "admin",
             "User, secrets, audit and retention administration (the console's /audit page is read-only).",
-            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit | prune",
+            "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit | prune | prune-runs | storage",
             [
                 ["create-user", "Create admin/operator/viewer accounts"],
                 ["init-vault --master-password ...", "Create the encrypted secrets vault"],
@@ -687,6 +687,8 @@ def build() -> Path:
                 ["rotate-audit-key", "Archive the chain and its key, start a fresh chain"],
                 ["verify-audit [--log P] [--key-file P]", "Verify an HMAC chain (exit 1 when tampered)"],
                 ["prune --older-than DAYS", "Retention: delete findings older than DAYS (dry run unless --yes)"],
+                ["prune-runs --older-than DAYS", "Run retention: clear old raw archives (--raw-only) or delete old runs; findings are kept (dry run unless --yes)"],
+                ["storage [--json]", "Report database, run, finding and raw-archive storage usage"],
             ],
             [
                 "sentinelsx admin init-vault --master-password 'change-me-now'\n"
@@ -694,9 +696,11 @@ def build() -> Path:
                 "sentinelsx admin create-user --username bob --password 'S3cure!Pass' --role viewer\n"
                 "sentinelsx admin rotate-audit-key   # after a key exposure\n"
                 "sentinelsx admin prune --older-than 90 --yes --vacuum\n"
+                "sentinelsx admin prune-runs --older-than 90 --raw-only --yes\n"
+                "sentinelsx admin storage --json\n"
                 "sentinelsx admin verify-audit --json"
             ],
-            note="viewer accounts may only run password/transform commands; see section 4.4.",
+            note="viewer accounts may only run password/transform commands; see section 4.4. Run retention never deletes findings.",
         ),
     ]
 
@@ -781,7 +785,10 @@ def build() -> Path:
             "to change it), <font name='Courier'>/api/v1/findings/export</font> (csv/jsonl/sarif downloads), "
             "<font name='Courier'>/api/v1/findings/summary</font> (severity/status/module/confidence counts for the same "
             "filters), <font name='Courier'>/api/v1/runs</font> and <font name='Courier'>/api/v1/runs/&lt;id&gt;</font> "
-            "(run history, incl. clean/failed runs and their findings), <font name='Courier'>/api/v1/audit</font> "
+            "(run history, incl. clean/failed runs and their findings), "
+            "<font name='Courier'>/api/v1/runs/storage</font> (storage accounting) and "
+            "<font name='Courier'>/api/v1/runs/prune</font> (admin-only retention; dry-run default), "
+            "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
             "<font name='Courier'>/api/v1/jobs/&lt;id&gt;/stream</font> is a Server-Sent Events feed: it replays the "
@@ -861,11 +868,26 @@ def build() -> Path:
             "<i>findings.prune</i> audit event with the count, cutoff, prefix and actor, so retention itself is "
             "accountable."
         ),
+        p(
+            "Run metadata and raw network archives accumulate too. <font name='Courier'>admin storage</font> reports "
+            "the SQLite file size, run/finding counts, linked findings and the raw-archive total. "
+            "<font name='Courier'>admin prune-runs --older-than DAYS --raw-only</font> clears only old "
+            "<i>scans.raw_result</i> payloads while keeping every run row and finding link - the safest way to reclaim "
+            "space. Without <font name='Courier'>--raw-only</font> it deletes completed run rows older than the cutoff; "
+            "their findings are <b>never deleted</b>, only detached (<i>run_id</i> becomes NULL), while raw archives and "
+            "legacy child vulnerability rows go with the run. Running/pending runs are always skipped. Both forms are "
+            "dry runs unless <font name='Courier'>--yes</font>, accept <font name='Courier'>--module</font> and "
+            "<font name='Courier'>--target PREFIX</font>, and real changes append a <i>runs.prune</i> audit event."
+        ),
         code(
             "sentinelsx admin prune --older-than 90                    # dry run: what would go\n"
             "sentinelsx admin prune --older-than 90 --target legacy --yes\n"
             "sentinelsx admin prune --older-than 30 --only-dismissed --yes --vacuum --json\n"
+            "sentinelsx admin storage --json\n"
+            "sentinelsx admin prune-runs --older-than 90 --raw-only --yes\n"
+            "sentinelsx admin prune-runs --older-than 90 --target legacy --yes --vacuum\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/findings/summary?severity=high'\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/runs/storage'\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/audit?action=findings.triage&limit=20'"
         ),
     ]
@@ -945,7 +967,7 @@ def build() -> Path:
 
     # ------------------------------------------------- 4.11 run history
     story += [
-        h2("4.11 Run history"),
+        h2("4.11 Run history, storage and retention"),
         p(
             "Every module that persists findings records a <b>run</b>: module, target, status, start/finish timestamps, "
             "options and the finding count. Clean runs (zero findings) are recorded as well, so an empty result is "
@@ -962,18 +984,38 @@ def build() -> Path:
             "<font name='Courier'>GET /api/v1/runs</font> and <font name='Courier'>GET /api/v1/runs/&lt;id&gt;</font> "
             "(run metadata plus the findings it produced)."
         ),
+        p(
+            "Each run reports the size of its raw archive (<i>raw_bytes</i>) without loading the payload into the "
+            "listing. <font name='Courier'>/runs</font> adds a storage panel, and "
+            "<font name='Courier'>GET /api/v1/runs/storage</font> / <font name='Courier'>admin storage</font> report "
+            "the SQLite file size, run and finding counts, linked findings and the raw-archive total. Raw network "
+            "archives are the bulky part: <font name='Courier'>admin prune-runs --older-than DAYS --raw-only</font> "
+            "clears them while keeping run rows and finding links. Without <font name='Courier'>--raw-only</font> the "
+            "command deletes completed run rows older than the cutoff, detaches their findings (<i>run_id</i> becomes "
+            "NULL; findings are never deleted) and removes legacy child vulnerability rows. Both forms are dry runs "
+            "unless <font name='Courier'>--yes</font> and skip running/pending runs; real changes are audited as "
+            "<i>runs.prune</i>. The same policy is available to automation as the admin-only "
+            "<font name='Courier'>POST /api/v1/runs/prune</font>: body "
+            "<font name='Courier'>{older_than_days, raw_only, module, target, vacuum, dry_run, confirm}</font>, where "
+            "a dry run is the default and applying requires both <i>dry_run=false</i> and <i>confirm=true</i>."
+        ),
         code(
             "sentinelsx runs --limit 20\n"
             "sentinelsx runs --module webapp --status failed --json\n"
             "sentinelsx findings --run 42\n"
             "sentinelsx findings --run 42 --summary\n"
-            "curl -s 'http://127.0.0.1:5000/api/v1/runs/42?limit=50'"
+            "sentinelsx admin storage --json\n"
+            "sentinelsx admin prune-runs --older-than 90 --raw-only --yes\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/runs/42?limit=50'\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/runs/storage'"
         ),
         p(
             "Because <font name='Courier'>diff</font> reads the ledger, a later clean run becomes the new baseline: "
             "findings that disappeared are reported as resolved instead of the previous non-empty run being reused. "
-            "Runs themselves are read-only history - triage still happens on findings, and retention "
-            "(<font name='Courier'>admin prune</font>) removes findings without inventing new run rows."
+            "Runs are history, not the canonical record - triage still happens on findings, and run retention never "
+            "deletes them. Deleting a run only means its findings lose the historical run link (and diff has no "
+            "baseline for those old observations); use <font name='Courier'>admin prune</font> separately when the "
+            "findings themselves should expire."
         ),
     ]
 

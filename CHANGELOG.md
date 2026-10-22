@@ -115,6 +115,20 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Run storage accounting and retention**: `sentinelsx admin storage [--json]`
+  reports the database size, run/finding counts, linked findings, raw-archive
+  size and oldest/newest run; `GET /api/v1/runs/storage` exposes the same
+  numbers, and `/runs` renders a storage panel. Run lists no longer load the
+  potentially huge `raw_result` blob just to show metadata; each run reports
+  `raw_bytes` instead, and the page/detail view formats it. Retention is
+  opt-in and dry-run by default: `admin prune-runs --older-than DAYS
+  [--raw-only] [--module M] [--target PREFIX] [--vacuum] [--yes] [--json]`
+  clears old raw archives (keeping run rows and finding links) or deletes
+  completed run rows and detaches their findings (`run_id=NULL`, findings are
+  never deleted). Running/pending runs are always skipped, legacy child
+  vulnerability rows are removed with their run, and real changes append a
+  `runs.prune` audit event. The admin-only `POST /api/v1/runs/prune` accepts
+  the same policy; it is a dry run unless `dry_run=false` and `confirm=true`.
 - **Generic run history** (schema v7): the write-only `scans` archive is now
   the run ledger for every finding-producing module. Scans, webapp, recon,
   password and defensive runs record module, target, status, timestamps,
