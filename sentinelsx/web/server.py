@@ -593,6 +593,8 @@ def create_app(auth: Any = None) -> Flask:
                     "/api/v1/findings/<id>/triage",
                     "/api/v1/findings/triage",
                     "/api/v1/runs",
+                    "/api/v1/runs/storage",
+                    "/api/v1/runs/prune",
                     "/api/v1/runs/<id>",
                     "/api/v1/jobs",
                     "/api/v1/jobs/<id>",
@@ -806,6 +808,171 @@ def create_app(auth: Any = None) -> Flask:
         )
         response.headers["X-Total-Count"] = str(total)
         return response
+
+    @app.get("/api/v1/runs/storage")
+    def api_v1_runs_storage() -> Any:
+        """Report database, run-ledger and raw-archive storage usage."""
+        from ..core.runs import storage_stats
+
+        try:
+            stats = storage_stats()
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify({"api": API_VERSION, "storage": stats})
+
+    @app.post("/api/v1/runs/prune")
+    def api_v1_runs_prune() -> Any:
+        """Delete old runs or clear their raw archive (admin, dry-run default).
+
+        JSON body: ``older_than_days`` (required), ``raw_only``, ``module``,
+        ``target``, ``vacuum``, ``dry_run`` (default true) and ``confirm``
+        (required when ``dry_run`` is false).  Findings are never deleted;
+        deleting a run only clears its historical ``run_id`` link.
+        """
+        from datetime import datetime, timedelta, timezone
+
+        from ..core import database
+        from ..core.audit import log_event
+        from ..core.runs import prune_runs
+
+        if _role() not in (None, "admin"):
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "run retention requires admin privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return (
+                jsonify(
+                    {"api": API_VERSION, "error": "a JSON object body is required"}
+                ),
+                400,
+            )
+        raw_days = body.get("older_than_days")
+        if isinstance(raw_days, bool):
+            return (
+                jsonify({"api": API_VERSION, "error": "older_than_days must be an integer"}),
+                400,
+            )
+        try:
+            days = int(raw_days)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return (
+                jsonify({"api": API_VERSION, "error": "older_than_days must be an integer"}),
+                400,
+            )
+        if days < 1:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "older_than_days must be at least 1",
+                    }
+                ),
+                400,
+            )
+
+        def _flag(name: str, default: bool) -> bool:
+            value = body.get(name, default)
+            if isinstance(value, str):
+                return value.strip().lower() in ("1", "true", "yes", "on")
+            return bool(value)
+
+        module = body.get("module")
+        target = body.get("target")
+        if module is not None and not isinstance(module, str):
+            return (
+                jsonify({"api": API_VERSION, "error": "module must be a string"}),
+                400,
+            )
+        if target is not None and not isinstance(target, str):
+            return (
+                jsonify({"api": API_VERSION, "error": "target must be a string"}),
+                400,
+            )
+        if module is not None and not module.strip():
+            return (
+                jsonify({"api": API_VERSION, "error": "module must not be blank"}),
+                400,
+            )
+        if target is not None and not target.strip():
+            return (
+                jsonify({"api": API_VERSION, "error": "target must not be blank"}),
+                400,
+            )
+        raw_only = _flag("raw_only", False)
+        vacuum = _flag("vacuum", False)
+        dry_run = _flag("dry_run", True)
+        confirm = _flag("confirm", False)
+        if not dry_run and not confirm:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": (
+                            "confirm=true is required when dry_run is false"
+                        ),
+                    }
+                ),
+                400,
+            )
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        try:
+            report = prune_runs(
+                cutoff,
+                raw_only=raw_only,
+                module=module or None,
+                target=target or None,
+                dry_run=dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        payload: dict[str, Any] = {
+            "api": API_VERSION,
+            **report,
+            "older_than_days": days,
+            "cutoff": cutoff.isoformat(),
+            "module": module or None,
+            "target": target or None,
+        }
+        if vacuum:
+            if dry_run:
+                payload["vacuumed"] = False
+                payload["vacuum_skipped"] = "dry run"
+            else:
+                try:
+                    database.vacuum()
+                    payload["vacuumed"] = True
+                except Exception as exc:  # noqa: BLE001 - the prune succeeded
+                    payload["vacuumed"] = False
+                    payload["vacuum_error"] = str(exc)
+        if report["changed"]:
+            mode = "raw" if raw_only else "delete"
+            details = (
+                f"mode={mode} older_than={days}d matched={report['matched']} "
+                f"changed={report['changed']} detached={report['detached_findings']} "
+                f"vulns={report['deleted_vulnerabilities']}"
+                + (f" module={module}" if module else "")
+                + (f" target={target}*" if target else "")
+            )
+            try:
+                log_event(user=_actor(), action="runs.prune", details=details)
+                payload["audited"] = True
+            except Exception as exc:  # noqa: BLE001 - never fail a completed prune
+                payload["audited"] = False
+                payload["audit_error"] = str(exc)
+        return jsonify(payload)
 
     @app.get("/api/v1/runs/<int:run_id>")
     def api_v1_run(run_id: int) -> Any:
@@ -1172,7 +1339,12 @@ def create_app(auth: Any = None) -> Flask:
     @app.get("/runs")
     def runs_page() -> Any:
         """Browser view of the generic run ledger (read-only)."""
-        from ..core.runs import RUN_STATUSES, count_runs, list_runs
+        from ..core.runs import (
+            RUN_STATUSES,
+            count_runs,
+            list_runs,
+            storage_stats,
+        )
 
         args = request.args
         try:
@@ -1192,9 +1364,11 @@ def create_app(auth: Any = None) -> Flask:
             "target": args.get("target") or None,
             "status": status,
         }
+        storage = None
         try:
             runs = list_runs(**filters, limit=limit, offset=offset)
             total = count_runs(**filters)
+            storage = storage_stats()
         except Exception as exc:  # noqa: BLE001 - render the page with an error
             runs, total = [], 0
             page_error = f"{type(exc).__name__}: {exc}"
@@ -1206,6 +1380,7 @@ def create_app(auth: Any = None) -> Flask:
             "runs.html",
             runs=runs,
             total=total,
+            storage=storage,
             offset=offset,
             limit=limit,
             filters=filters,

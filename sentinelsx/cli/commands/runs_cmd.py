@@ -17,6 +17,15 @@ def _short_ts(value: str | None) -> str:
     return value[:19].replace("T", " ")
 
 
+def _short_bytes(value: int) -> str:
+    size = float(max(0, int(value)))
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{int(value)} B"
+
+
 def add_parser(subparsers) -> None:
     """Register the ``runs`` subcommand."""
     parser = subparsers.add_parser(
@@ -71,7 +80,7 @@ def run(args) -> int:
         )
         return 0
     print_table(
-        ["ID", "Module", "Target", "Status", "Started", "Findings"],
+        ["ID", "Module", "Target", "Status", "Started", "Findings", "Raw"],
         [
             (
                 row["id"],
@@ -80,12 +89,14 @@ def run(args) -> int:
                 row["status"],
                 _short_ts(row["started_at"]),
                 row["finding_count"],
+                _short_bytes(row.get("raw_bytes", 0)) if row.get("raw_bytes") else "-",
             )
             for row in runs
         ],
         title=f"{len(runs)} of {total} run(s)",
     )
     console.print(
-        "[dim]tip: `sentinelsx findings --run <id>` shows a run's findings[/dim]"
+        "[dim]tip: `sentinelsx findings --run <id>` shows a run's findings; "
+        "`admin storage` reports archive usage[/dim]"
     )
     return 0

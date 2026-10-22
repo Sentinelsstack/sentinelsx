@@ -62,6 +62,7 @@ def test_record_query_and_finding_count() -> None:
         "error": "",
         "created_by": None,
         "finding_count": 0,
+        "raw_bytes": 0,
     }
     assert stored["finished_at"] is not None
 

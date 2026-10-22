@@ -108,6 +108,37 @@ def add_parser(subparsers) -> None:
     prune.add_argument("--json", action="store_true", help="machine-readable report")
     prune.set_defaults(func=prune_cmd)
 
+    prune_runs = action.add_parser(
+        "prune-runs",
+        help="delete old runs or clear their raw archives (dry-run unless --yes)",
+    )
+    prune_runs.add_argument(
+        "--older-than",
+        type=int,
+        required=True,
+        metavar="DAYS",
+        help="cutoff in days on the run start time",
+    )
+    prune_runs.add_argument(
+        "--raw-only",
+        action="store_true",
+        help="keep run rows and clear only scans.raw_result (safe space reclaim)",
+    )
+    prune_runs.add_argument("--module", help="only runs from this module")
+    prune_runs.add_argument("--target", help="limit to targets starting with this prefix")
+    prune_runs.add_argument("--yes", action="store_true", help="actually apply")
+    prune_runs.add_argument(
+        "--vacuum", action="store_true", help="VACUUM the database after applying"
+    )
+    prune_runs.add_argument("--json", action="store_true", help="machine-readable report")
+    prune_runs.set_defaults(func=prune_runs_cmd)
+
+    storage = action.add_parser(
+        "storage", help="report database, run and raw-archive storage usage"
+    )
+    storage.add_argument("--json", action="store_true", help="machine-readable report")
+    storage.set_defaults(func=storage_cmd)
+
     create_token = action.add_parser(
         "create-token", help="issue an API token for headless automation"
     )
@@ -327,6 +358,134 @@ def prune_cmd(args) -> int:
     else:
         warn(
             f"dry run: {matched} finding(s) would be deleted "
+            "(re-run with --yes to apply)"
+        )
+    return 0
+
+
+def _human_bytes(value: int) -> str:
+    """Render a byte count for terminal output."""
+    size = float(max(0, int(value)))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{int(value)} B"
+
+
+def storage_cmd(args) -> int:
+    """Report database size, run counts and raw-archive storage."""
+    from ...core.runs import storage_stats
+    from .._console import print_json, print_table, section
+
+    try:
+        stats = storage_stats()
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(str(exc))
+        return 1
+    if args.json:
+        print_json(stats)
+        return 0
+    section("Storage")
+    print_table(
+        ["metric", "value"],
+        [
+            ("database file", _human_bytes(stats["database_bytes"])),
+            ("runs", stats["runs"]),
+            ("findings", stats["findings"]),
+            ("findings linked to a run", stats["linked_findings"]),
+            ("runs with a raw archive", stats["raw_runs"]),
+            ("raw archive size", _human_bytes(stats["raw_bytes"])),
+            ("oldest run", stats["oldest_run"] or "-"),
+            ("newest run", stats["newest_run"] or "-"),
+        ],
+        title="run ledger",
+    )
+    return 0
+
+
+def prune_runs_cmd(args) -> int:
+    """Delete old run rows or clear their raw archive (dry-run by default)."""
+    from datetime import datetime, timedelta, timezone
+
+    from ...core import database
+    from ...core.audit import log_event
+    from ...core.runs import prune_runs as prune_run_ledger
+    from .._console import print_json, warn
+
+    days = int(args.older_than)
+    if days < 1:
+        error("--older-than must be at least 1 day")
+        return 2
+    module = (args.module or "").strip() or None
+    target = (args.target or "").strip() or None
+    if args.module is not None and module is None:
+        error("--module must not be blank")
+        return 2
+    if args.target is not None and target is None:
+        error("--target must not be blank")
+        return 2
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    try:
+        report = prune_run_ledger(
+            cutoff,
+            raw_only=bool(args.raw_only),
+            module=module,
+            target=target,
+            dry_run=not args.yes,
+        )
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(str(exc))
+        return 1
+    payload = {
+        **report,
+        "older_than_days": days,
+        "cutoff": cutoff.isoformat(),
+        "module": module,
+        "target": target,
+    }
+    if args.vacuum and args.yes:
+        try:
+            database.vacuum()
+            payload["vacuumed"] = True
+        except Exception as exc:  # noqa: BLE001 - the prune already succeeded
+            payload["vacuumed"] = False
+            payload["vacuum_error"] = str(exc)
+    if report["changed"]:
+        mode = "raw" if args.raw_only else "delete"
+        details = (
+            f"mode={mode} older_than={days}d matched={report['matched']} "
+            f"changed={report['changed']} detached={report['detached_findings']} "
+            f"vulns={report['deleted_vulnerabilities']}"
+            + (f" module={module}" if module else "")
+            + (f" target={target}*" if target else "")
+        )
+        try:
+            log_event(user=_actor(), action="runs.prune", details=details)
+            payload["audited"] = True
+        except Exception as exc:  # noqa: BLE001 - never fail a completed prune
+            payload["audited"] = False
+            payload["audit_error"] = str(exc)
+    if args.json:
+        print_json(payload)
+    elif args.yes:
+        if args.raw_only:
+            success(
+                f"cleared the raw archive of {report['changed']} of "
+                f"{report['matched']} run(s) older than {days} day(s) "
+                f"(~{_human_bytes(report['freed_bytes'])} reclaimed)"
+            )
+        else:
+            success(
+                f"deleted {report['changed']} of {report['matched']} run(s) "
+                f"older than {days} day(s); {report['detached_findings']} "
+                f"finding(s) kept and unlinked"
+            )
+    else:
+        action = "raw archive(s) cleared" if args.raw_only else "run(s) deleted"
+        warn(
+            f"dry run: {report['matched']} {action}, "
+            f"~{_human_bytes(report['freed_bytes'])} freed "
             "(re-run with --yes to apply)"
         )
     return 0

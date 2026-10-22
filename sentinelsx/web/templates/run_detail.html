@@ -42,6 +42,7 @@
       <dt>started</dt><dd class="mono">{{ run.started_at or '&mdash;'|safe }}</dd>
       <dt>finished</dt><dd class="mono">{{ run.finished_at or '&mdash;'|safe }}</dd>
       <dt>findings</dt><dd><a class="finding-link" href="{{ url_for('findings_page', run_id=run.id) }}">{{ total }} in findings</a></dd>
+      <dt>raw archive</dt><dd class="mono">{% if run.raw_bytes %}{{ run.raw_bytes|filesizeformat(true) }}{% else %}&mdash;{% endif %}</dd>
       {% if run.created_by %}<dt>created by</dt><dd>{{ run.created_by }}</dd>{% endif %}
     </dl>
     {% if run.error %}

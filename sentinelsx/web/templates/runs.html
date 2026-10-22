@@ -61,6 +61,27 @@
     </p>
   </section>
 
+  {% if storage %}
+  <section class="panel">
+    <h2>Storage</h2>
+    <p class="muted">
+      Runs are metadata; canonical findings live independently. Raw network archives
+      can be cleared without losing findings, and old run rows can be deleted after
+      their findings have served their purpose (findings keep their data and lose
+      only the historical run link).
+    </p>
+    <dl class="detail-grid">
+      <dt>database file</dt><dd class="mono">{{ storage.database_bytes|filesizeformat(true) }}</dd>
+      <dt>runs</dt><dd>{{ storage.runs }}</dd>
+      <dt>findings</dt><dd>{{ storage.findings }} ({{ storage.linked_findings }} linked to a run)</dd>
+      <dt>raw archive</dt><dd>{{ storage.raw_runs }} run(s), {{ storage.raw_bytes|filesizeformat(true) }}</dd>
+      <dt>oldest run</dt><dd class="mono">{{ (storage.oldest_run or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</dd>
+      <dt>newest run</dt><dd class="mono">{{ (storage.newest_run or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</dd>
+    </dl>
+    <p class="muted"><code>sentinelsx admin storage</code> reports the same numbers; <code>sentinelsx admin prune-runs --older-than DAYS</code> handles retention (dry run unless <code>--yes</code>).</p>
+  </section>
+  {% endif %}
+
   <section class="panel">
     {% if runs %}
     <table class="finding-table">
@@ -73,6 +94,7 @@
           <th>started</th>
           <th>finished</th>
           <th>findings</th>
+          <th>raw</th>
         </tr>
       </thead>
       <tbody>
@@ -89,6 +111,7 @@
             <a class="finding-link" href="{{ url_for('findings_page', run_id=run.id) }}">{{ run.finding_count }}</a>
             {% else %}0{% endif %}
           </td>
+          <td class="mono">{% if run.raw_bytes %}{{ run.raw_bytes|filesizeformat(true) }}{% else %}&mdash;{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>

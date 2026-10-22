@@ -17,10 +17,11 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import LargeBinary, cast, func, select
+from sqlalchemy.orm import defer
 
 from . import database
-from .database import FindingRecord, Scan
+from .database import FindingRecord, Scan, Vulnerability
 
 #: Lifecycle states accepted by :func:`record_run` / :func:`finish_run`.
 RUN_STATUSES = ("running", "finished", "failed")
@@ -60,7 +61,30 @@ def _parse_options(value: Any) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
-def _run_dict(row: Scan, finding_count: int = 0) -> dict[str, Any]:
+def _raw_length() -> Any:
+    """SQL expression for the UTF-8 size of the raw archive (bytes)."""
+    # ``length(text)`` counts characters in SQLite; casting to BLOB makes the
+    # database count bytes instead, which is what storage reporting needs.
+    return func.length(cast(Scan.raw_result, LargeBinary))
+
+
+def _raw_sizes(session: Any, run_ids: list[int]) -> dict[int, int]:
+    """Return ``{run_id: raw archive bytes}`` without loading the archive."""
+    if not run_ids:
+        return {}
+    rows = (
+        session.query(Scan.id, _raw_length())
+        .filter(Scan.id.in_(run_ids))
+        .all()
+    )
+    return {int(run_id): int(size or 0) for run_id, size in rows}
+
+
+def _run_dict(
+    row: Scan,
+    finding_count: int = 0,
+    raw_bytes: int = 0,
+) -> dict[str, Any]:
     return {
         "id": int(row.id),
         "module": row.module or "scan",
@@ -73,6 +97,7 @@ def _run_dict(row: Scan, finding_count: int = 0) -> dict[str, Any]:
         "error": row.error or "",
         "created_by": row.created_by,
         "finding_count": int(finding_count),
+        "raw_bytes": int(raw_bytes),
     }
 
 
@@ -167,6 +192,7 @@ def list_runs(
     try:
         query = (
             session.query(Scan, func.count(FindingRecord.id))
+            .options(defer(Scan.raw_result))  # type: ignore[arg-type]
             .outerjoin(FindingRecord, FindingRecord.run_id == Scan.id)
             .group_by(Scan.id)
             .order_by(Scan.started_at.desc(), Scan.id.desc())
@@ -181,7 +207,12 @@ def list_runs(
             query = query.offset(int(offset))
         if limit:
             query = query.limit(int(limit))
-        return [_run_dict(row, count) for row, count in query.all()]
+        rows = query.all()
+        sizes = _raw_sizes(session, [int(row.id) for row, _count in rows])
+        return [
+            _run_dict(row, count, sizes.get(int(row.id), 0))
+            for row, count in rows
+        ]
     finally:
         session.close()
 
@@ -203,13 +234,18 @@ def recent_runs(
         database.init_db()
     session = database.get_session()
     try:
-        query = session.query(Scan).filter(
-            Scan.module == module.strip().lower(),
-            Scan.target == str(target),
+        query = (
+            session.query(Scan)
+            .options(defer(Scan.raw_result))  # type: ignore[arg-type]
+            .filter(
+                Scan.module == module.strip().lower(),
+                Scan.target == str(target),
+            )
         )
         if status:
             query = query.filter(Scan.status == status)
         rows = query.order_by(Scan.id.desc()).limit(max(0, int(limit))).all()
+        sizes = _raw_sizes(session, [int(row.id) for row in rows])
         entries: list[dict[str, Any]] = []
         for row in reversed(rows):
             count = (
@@ -218,7 +254,9 @@ def recent_runs(
                 .filter(FindingRecord.run_id == row.id)
                 .scalar()
             )
-            entries.append(_run_dict(row, int(count or 0)))
+            entries.append(
+                _run_dict(row, int(count or 0), sizes.get(int(row.id), 0))
+            )
         return entries
     finally:
         session.close()
@@ -252,7 +290,12 @@ def get_run(run_id: int) -> dict[str, Any] | None:
         database.init_db()
     session = database.get_session()
     try:
-        row = session.get(Scan, int(run_id))
+        row = (
+            session.query(Scan)
+            .options(defer(Scan.raw_result))  # type: ignore[arg-type]
+            .filter(Scan.id == int(run_id))
+            .one_or_none()
+        )
         if row is None:
             return None
         count = (
@@ -261,7 +304,196 @@ def get_run(run_id: int) -> dict[str, Any] | None:
             .filter(FindingRecord.run_id == int(run_id))
             .scalar()
         )
-        return _run_dict(row, int(count or 0))
+        sizes = _raw_sizes(session, [int(run_id)])
+        return _run_dict(row, int(count or 0), sizes.get(int(run_id), 0))
+    finally:
+        session.close()
+
+
+def storage_stats() -> dict[str, Any]:
+    """Return database and raw-archive size accounting for the run ledger."""
+    if database.SessionLocal is None:
+        database.init_db()
+    session = database.get_session()
+    try:
+        runs = int(
+            session.query(func.count()).select_from(Scan).scalar() or 0
+        )
+        findings = int(
+            session.query(func.count())
+            .select_from(FindingRecord)
+            .scalar()
+            or 0
+        )
+        linked = int(
+            session.query(func.count())
+            .select_from(FindingRecord)
+            .filter(FindingRecord.run_id.is_not(None))
+            .scalar()
+            or 0
+        )
+        raw_runs = int(
+            session.query(func.count())
+            .select_from(Scan)
+            .filter(_raw_length() > 0)
+            .scalar()
+            or 0
+        )
+        raw_bytes = int(
+            session.query(func.coalesce(func.sum(_raw_length()), 0)).scalar() or 0
+        )
+        by_status = {
+            str(state): int(count)
+            for state, count in session.query(
+                Scan.status, func.count()
+            )
+            .group_by(Scan.status)
+            .all()
+        }
+        by_module = {
+            str(name): int(count)
+            for name, count in session.query(
+                Scan.module, func.count()
+            )
+            .group_by(Scan.module)
+            .all()
+        }
+        oldest = session.query(func.min(Scan.started_at)).scalar()
+        newest = session.query(func.max(Scan.started_at)).scalar()
+        return {
+            "database_bytes": database.database_size_bytes(),
+            "runs": runs,
+            "findings": findings,
+            "linked_findings": linked,
+            "raw_runs": raw_runs,
+            "raw_bytes": raw_bytes,
+            "runs_by_status": by_status,
+            "runs_by_module": by_module,
+            "oldest_run": _iso(oldest),
+            "newest_run": _iso(newest),
+        }
+    finally:
+        session.close()
+
+
+def prune_runs(
+    before: datetime,
+    *,
+    raw_only: bool = False,
+    module: str | None = None,
+    target: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Delete old runs, or clear only their raw archive, before *before*.
+
+    Canonical findings are never deleted: when a run row is removed its
+    findings keep their data and simply lose the historical ``run_id`` link.
+    Network archives (``scans.raw_result`` and legacy child vulnerability
+    rows) are removed with the run.  Running/pending runs are always skipped.
+
+    Returns a report with ``matched``, ``changed`` (0 in dry-run mode),
+    ``detached_findings``, ``deleted_vulnerabilities``, ``freed_bytes`` and
+    ``skipped_active``.  The caller is responsible for auditing real actions.
+    """
+    if database.SessionLocal is None:
+        database.init_db()
+    session = database.get_session()
+    try:
+        module_text = None
+        if module is not None:
+            module_text = module.strip().lower()
+            if not module_text:
+                raise ValueError("module must not be blank")
+        target_text = None
+        if target is not None:
+            target_text = target.strip()
+            if not target_text:
+                raise ValueError("target must not be blank")
+        filters = [Scan.started_at < before]
+        if module_text:
+            filters.append(Scan.module == module_text)
+        if target_text:
+            filters.append(Scan.target.startswith(target_text))
+        skipped_active = int(
+            session.query(func.count())
+            .select_from(Scan)
+            .filter(*filters, Scan.status.notin_(("finished", "failed")))
+            .scalar()
+            or 0
+        )
+        condition = [*filters, Scan.status.in_(("finished", "failed"))]
+        if raw_only:
+            condition.append(_raw_length() > 0)
+        matched = int(
+            session.query(func.count())
+            .select_from(Scan)
+            .filter(*condition)
+            .scalar()
+            or 0
+        )
+        # Use a scalar subquery instead of materialising ids: a long-lived
+        # ledger can contain more runs than an SQLite IN(...) list can hold.
+        run_ids = session.query(Scan.id).filter(*condition).subquery()
+        selected_ids = select(run_ids.c.id)
+        freed_bytes = int(
+            session.query(func.coalesce(func.sum(_raw_length()), 0))
+            .filter(*condition)
+            .scalar()
+            or 0
+        )
+        detached = 0
+        deleted_vulns = 0
+        if not raw_only:
+            detached = int(
+                session.query(func.count())
+                .select_from(FindingRecord)
+                .filter(FindingRecord.run_id.in_(selected_ids))
+                .scalar()
+                or 0
+            )
+            deleted_vulns = int(
+                session.query(func.count())
+                .select_from(Vulnerability)
+                .filter(Vulnerability.scan_id.in_(selected_ids))
+                .scalar()
+                or 0
+            )
+        changed = 0
+        if not dry_run and matched:
+            if raw_only:
+                changed = int(
+                    session.query(Scan)
+                    .filter(*condition)
+                    .update({Scan.raw_result: ""}, synchronize_session=False)
+                )
+            else:
+                session.query(FindingRecord).filter(
+                    FindingRecord.run_id.in_(selected_ids)
+                ).update(
+                    {FindingRecord.run_id: None},
+                    synchronize_session=False,
+                )
+                # Bulk deletes bypass ORM cascades; remove legacy scan children
+                # explicitly so no orphan rows survive without their run.
+                session.query(Vulnerability).filter(
+                    Vulnerability.scan_id.in_(selected_ids)
+                ).delete(synchronize_session=False)
+                changed = int(
+                    session.query(Scan)
+                    .filter(*condition)
+                    .delete(synchronize_session=False)
+                )
+            session.commit()
+        return {
+            "dry_run": bool(dry_run),
+            "raw_only": bool(raw_only),
+            "matched": matched,
+            "changed": changed,
+            "detached_findings": detached,
+            "deleted_vulnerabilities": deleted_vulns,
+            "freed_bytes": freed_bytes,
+            "skipped_active": skipped_active,
+        }
     finally:
         session.close()
 
@@ -273,6 +505,8 @@ __all__ = [
     "get_run",
     "list_runs",
     "parse_timestamp",
+    "prune_runs",
     "recent_runs",
     "record_run",
+    "storage_stats",
 ]

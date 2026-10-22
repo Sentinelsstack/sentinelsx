@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import (
@@ -368,6 +369,23 @@ def vacuum() -> None:
     assert engine is not None
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.exec_driver_sql("VACUUM")
+
+
+def database_size_bytes() -> int:
+    """Return the size of the current SQLite file, or 0 when unknown.
+
+    In-memory databases (tests) have no file to measure.  Missing files are
+    reported as 0 rather than raising so storage reporting stays best-effort.
+    """
+    if _engine is None:
+        return 0
+    name = _engine.url.database
+    if not name or name == ":memory:":
+        return 0
+    try:
+        return int(Path(name).stat().st_size)
+    except OSError:
+        return 0
 
 
 class User(Base):
