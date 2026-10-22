@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import (
     Boolean,
@@ -25,6 +25,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Table,
     Text,
     create_engine,
     inspect,
@@ -82,7 +83,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -222,6 +223,19 @@ def _migration_v4_v5(conn: Any) -> None:
 _MIGRATIONS[4] = _migration_v4_v5
 
 
+def _migration_v5_v6(conn: Any) -> None:
+    """v5 -> v6: API tokens for headless automation.
+
+    ``create_all`` already creates missing tables before migrations run, so
+    ``checkfirst`` makes this upgrade a no-op on fresh databases and on
+    databases where the table already exists.
+    """
+    cast(Table, ApiToken.__table__).create(bind=conn, checkfirst=True)
+
+
+_MIGRATIONS[5] = _migration_v5_v6
+
+
 def _apply_migrations(engine: Any) -> None:
     """Bring an existing database up to :data:`SCHEMA_VERSION`.
 
@@ -317,6 +331,9 @@ class User(Base):
     sessions = relationship(
         "Session", back_populates="user", cascade="all, delete-orphan"
     )
+    api_tokens = relationship(
+        "ApiToken", back_populates="user", cascade="all, delete-orphan"
+    )
     audit_logs = relationship("AuditLog", back_populates="user")
     targets = relationship("Target", back_populates="creator")
 
@@ -334,6 +351,23 @@ class Session(Base):
     revoked = Column(Boolean, nullable=False, default=False)
 
     user = relationship("User", back_populates="sessions")
+
+
+class ApiToken(Base):
+    """A scoped API token for headless clients (digest only, never plaintext)."""
+
+    __tablename__ = "api_tokens"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(64), nullable=False, default="")
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+
+    user = relationship("User", back_populates="api_tokens")
 
 
 class AuditLog(Base):

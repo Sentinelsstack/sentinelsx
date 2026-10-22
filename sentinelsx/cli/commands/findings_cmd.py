@@ -58,6 +58,9 @@ def add_parser(subparsers) -> None:
     )
     parser.add_argument("--tag", help="only findings carrying this tag")
     parser.add_argument(
+        "--assignee", help="only findings assigned to this operator (exact)"
+    )
+    parser.add_argument(
         "--limit", type=int, default=100, metavar="N", help="max rows (default 100)"
     )
     parser.add_argument("--json", action="store_true", help="print raw JSON output")
@@ -96,6 +99,11 @@ def add_parser(subparsers) -> None:
     triage.add_argument(
         "--unassign", action="store_true", help="clear the assignee"
     )
+    triage.add_argument(
+        "--note",
+        metavar="TEXT",
+        help="operator justification appended to the triage audit event",
+    )
     parser.set_defaults(func=run)
 
 
@@ -114,6 +122,7 @@ def _triage(args) -> int:
                 severity=args.severity,
                 target=args.target,
                 category=args.category,
+                assignee=getattr(args, "assignee", None),
                 limit=None,
             )
         except Exception as exc:  # noqa: BLE001
@@ -138,6 +147,7 @@ def _triage(args) -> int:
             assignee=getattr(args, "assign", None),
             clear_assignee=bool(getattr(args, "unassign", False)),
             actor=os.environ.get("USERNAME") or os.environ.get("USER") or "cli",
+            note=getattr(args, "note", "") or "",
         )
     except ValueError as exc:
         error(str(exc))
@@ -163,6 +173,7 @@ def run(args) -> int:
             getattr(args, "remove_tag", None),
             getattr(args, "assign", None),
             getattr(args, "unassign", False),
+            getattr(args, "note", None),
         )
     ):
         if getattr(args, "export", None):
@@ -176,6 +187,7 @@ def run(args) -> int:
             severity=args.severity,
             target=args.target,
             category=args.category,
+            assignee=getattr(args, "assignee", None),
             limit=max(0, int(args.limit)),
         )
     except Exception as exc:  # noqa: BLE001 - surface DB errors

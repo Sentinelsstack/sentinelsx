@@ -216,6 +216,25 @@ def _unauthorized(message: str = "authentication required") -> Any:
     return render_template("login.html", error=message)
 
 
+def _deny_viewer_mutation(user: Any) -> Any:
+    """403 when a viewer (cookie or token) tries an operator-only mutation."""
+    if user.role in ("admin", "operator"):
+        return None
+    if (
+        request.method.upper() in _MUTATING_METHODS
+        and request.path.startswith(_OPERATOR_PREFIXES)
+    ):
+        return jsonify(
+            {
+                "error": (
+                    f"role '{user.role}' requires operator privileges "
+                    "for this action"
+                )
+            }
+        ), 403
+    return None
+
+
 def attach(app: Any, config: AuthConfig) -> None:
     """Register login/logout endpoints and the request guard on *app*."""
     from ..core.auth import (
@@ -291,6 +310,22 @@ def attach(app: Any, config: AuthConfig) -> None:
         if request.path in config.exempt_paths:
             return None
 
+        header = request.headers.get("Authorization", "")
+        if header.lower().startswith("bearer "):
+            from ..core.tokens import resolve_token, touch_token
+
+            resolved = resolve_token(header[7:].strip())
+            if resolved is None:
+                return _unauthorized("invalid, expired or revoked API token")
+            token_user, api_token = resolved
+            g.sx_user_id = token_user.id
+            g.sx_username = token_user.username
+            g.sx_role = token_user.role
+            g.sx_auth_via = "token"
+            touch_token(int(api_token.id))
+            # Bearer credentials travel in a header, so CSRF does not apply.
+            return _deny_viewer_mutation(token_user)
+
         token = request.cookies.get(SESSION_COOKIE, "")
         if not token:
             return _unauthorized()
@@ -309,17 +344,7 @@ def attach(app: Any, config: AuthConfig) -> None:
         if method in _MUTATING_METHODS and not _csrf_ok():
             return jsonify({"error": "CSRF token missing or invalid"}), 403
 
-        if user.role not in ("admin", "operator") and method in ("POST", "DELETE"):
-            if request.path.startswith(_OPERATOR_PREFIXES):
-                return jsonify(
-                    {
-                        "error": (
-                            f"role '{user.role}' requires operator privileges "
-                            "for this action"
-                        )
-                    }
-                ), 403
-        return None
+        return _deny_viewer_mutation(user)
 
     app.config["SENTINELSX_AUTH"] = config
 

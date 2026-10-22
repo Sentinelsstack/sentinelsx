@@ -522,27 +522,34 @@ def apply_triage(
     clear_assignee: bool = False,
     actor: str = "cli",
     ip: str = "127.0.0.1",
+    note: str = "",
 ) -> tuple[int, list[str]]:
     """Update the triage fields of persisted findings.
 
     Applies a workflow *status* (validated against
     :data:`STATUS_TRANSITIONS`), tag additions/removals and an assignee to
-    every id in *finding_ids*.  Returns ``(updated_count, errors)`` - unknown
-    ids and illegal transitions are reported per finding instead of aborting
-    the batch, so a script can triage a whole selection.
+    every id in *finding_ids*.  An optional *note* (max 2000 chars) is
+    appended to the audit detail as operator justification, so a change can
+    carry context without a separate comment system.  Returns
+    ``(updated_count, errors)`` - unknown ids and illegal transitions are
+    reported per finding instead of aborting the batch, so a script can triage
+    a whole selection.
 
     Every effective change is written to the audit log as
     ``findings.triage`` (actor, finding id, old -> new status, tag/assignee
-    changes).  Auditing is best effort: an unwritable log never blocks the
-    mutation.
+    changes and the note).  Auditing is best effort: an unwritable log never
+    blocks the mutation.
 
     Raises:
-        ValueError: when *status* is not a known status.
+        ValueError: when *status* is not a known status or *note* is too long.
     """
     if status is not None and status not in STATUSES:
         raise ValueError(
             f"unknown status '{status}' (expected one of: {', '.join(STATUSES)})"
         )
+    note = " ".join(str(note or "").split())
+    if len(note) > 2000:
+        raise ValueError("note must be at most 2000 characters")
     tags_add = {str(t).strip() for t in add_tags if str(t).strip()}
     tags_drop = {str(t).strip() for t in remove_tags if str(t).strip()}
     ids = [str(i) for i in finding_ids]
@@ -589,6 +596,8 @@ def apply_triage(
             elif clear_assignee:
                 row.assignee = None
                 changes.append("assignee -")
+            if note:
+                changes.append(f"note: {note}")
             updated += 1
             if changes:
                 audit_events.append((finding_id, "; ".join(changes)))
@@ -624,6 +633,7 @@ def _apply_filters(
     status: str | None = None,
     confidence: str | None = None,
     tag: str | None = None,
+    assignee: str | None = None,
 ) -> Any:
     """Apply the shared findings filters to a SQLAlchemy query.
 
@@ -646,6 +656,8 @@ def _apply_filters(
         query = query.filter(record.confidence == confidence)
     if tag:
         query = query.filter(record.tags.like(f'%"{tag}"%'))
+    if assignee:
+        query = query.filter(record.assignee == assignee)
     return query
 
 
@@ -659,6 +671,7 @@ def load_findings(
     status: str | None = None,
     confidence: str | None = None,
     tag: str | None = None,
+    assignee: str | None = None,
 ) -> list[Finding]:
     """Query persisted findings into canonical :class:`Finding` objects.
 
@@ -672,6 +685,7 @@ def load_findings(
         status: Filter by workflow state.
         confidence: Filter by detector confidence.
         tag: Filter by tag (exact match on the decoded list).
+        assignee: Filter by the current assignee (exact match).
     """
     if _database.SessionLocal is None:
         _database.init_db()
@@ -686,6 +700,7 @@ def load_findings(
             status=status,
             confidence=confidence,
             tag=tag,
+            assignee=assignee,
         )
         query = query.order_by(_database.FindingRecord.discovered_at.desc())
         if offset and int(offset) > 0:
@@ -717,6 +732,7 @@ def count_findings(
     status: str | None = None,
     confidence: str | None = None,
     tag: str | None = None,
+    assignee: str | None = None,
 ) -> int:
     """Count findings matching the shared filters (for API pagination)."""
     from sqlalchemy import func
@@ -735,6 +751,7 @@ def count_findings(
             status=status,
             confidence=confidence,
             tag=tag,
+            assignee=assignee,
         )
         return int(query.scalar() or 0)
     finally:
@@ -749,6 +766,7 @@ def summarize_findings(
     status: str | None = None,
     confidence: str | None = None,
     tag: str | None = None,
+    assignee: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate counts by severity, status, module and confidence.
 
@@ -774,6 +792,7 @@ def summarize_findings(
             "status": status,
             "confidence": confidence,
             "tag": tag,
+            "assignee": assignee,
         }
         counts: dict[str, Counter[str]] = {}
         if tag:

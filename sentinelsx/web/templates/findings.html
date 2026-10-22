@@ -77,6 +77,10 @@
         <label for="f-tag">tag</label>
         <input id="f-tag" type="text" name="tag" value="{{ filters.tag or '' }}" placeholder="owasp">
       </div>
+      <div class="field">
+        <label for="f-assignee">assignee</label>
+        <input id="f-assignee" type="text" name="assignee" value="{{ filters.assignee or '' }}" placeholder="operator">
+      </div>
       <button class="run-btn" type="submit">filter</button>
       <a class="mini" href="{{ url_for('findings_page') }}">reset</a>
       <span class="muted">export:</span>

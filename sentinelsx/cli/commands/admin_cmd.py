@@ -108,6 +108,29 @@ def add_parser(subparsers) -> None:
     prune.add_argument("--json", action="store_true", help="machine-readable report")
     prune.set_defaults(func=prune_cmd)
 
+    create_token = action.add_parser(
+        "create-token", help="issue an API token for headless automation"
+    )
+    create_token.add_argument("--username", required=True)
+    create_token.add_argument("--name", default="", help="label, e.g. 'ci'")
+    create_token.add_argument(
+        "--days", type=int, default=30, help="lifetime in days (0 = never expires)"
+    )
+    create_token.add_argument("--json", action="store_true")
+    create_token.set_defaults(func=create_token_cmd)
+
+    list_tokens = action.add_parser(
+        "list-tokens", help="list API tokens (never the secret)"
+    )
+    list_tokens.add_argument("--username")
+    list_tokens.add_argument("--json", action="store_true")
+    list_tokens.set_defaults(func=list_tokens_cmd)
+
+    revoke = action.add_parser("revoke-token", help="revoke an API token by id")
+    revoke.add_argument("--id", type=int, required=True, dest="token_id")
+    revoke.add_argument("--json", action="store_true")
+    revoke.set_defaults(func=revoke_token_cmd)
+
 
 def run(args) -> int:
     """Dispatch to the chosen admin sub-action and return its exit code."""
@@ -243,7 +266,6 @@ def verify_audit_cmd(args) -> int:
 
 def prune_cmd(args) -> int:
     """Delete findings whose last observation is older than the cutoff."""
-    import os
     from datetime import datetime, timedelta, timezone
 
     from ...core import database
@@ -283,7 +305,6 @@ def prune_cmd(args) -> int:
             payload["vacuumed"] = False
             payload["vacuum_error"] = str(exc)
     if deleted:
-        actor = os.environ.get("USERNAME") or os.environ.get("USER") or "cli"
         details = (
             f"deleted {deleted} finding(s) older than {days}d "
             f"(cutoff {cutoff.isoformat()})"
@@ -291,7 +312,7 @@ def prune_cmd(args) -> int:
             + (" only_dismissed" if args.only_dismissed else "")
         )
         try:
-            log_event(user=actor, action="findings.prune", details=details)
+            log_event(user=_actor(), action="findings.prune", details=details)
             payload["audited"] = True
         except Exception as exc:  # noqa: BLE001 - never fail a completed delete
             payload["audited"] = False
@@ -311,7 +332,117 @@ def prune_cmd(args) -> int:
     return 0
 
 
+def create_token_cmd(args) -> int:
+    """Issue an API token and show the plaintext exactly once."""
+    from ...core.audit import log_event
+    from ...core.tokens import create_token
+    from .._console import print_json, warn
+
+    if args.days < 0:
+        error("--days must be >= 0 (0 means no expiry)")
+        return 2
+    try:
+        raw, token = create_token(args.username, name=args.name, days=args.days)
+    except Exception as exc:  # noqa: BLE001 - unknown user, DB errors
+        error(str(exc))
+        return 1
+    expires = token.expires_at.isoformat() if token.expires_at else None
+    payload = {
+        "id": token.id,
+        "username": args.username,
+        "name": token.name,
+        "token": raw,
+        "expires_at": expires,
+    }
+    try:
+        log_event(
+            user=_actor(),
+            action="auth.token.create",
+            details=(
+                f"id={token.id} user={args.username} "
+                f"name={token.name or '-'} expires={expires or 'never'}"
+            ),
+        )
+    except Exception:  # noqa: BLE001 - auditing is best effort
+        pass
+    if args.json:
+        print_json(payload)
+        return 0
+    success(
+        f"API token #{token.id} created for '{args.username}' "
+        f"(expires: {expires or 'never'})"
+    )
+    console.print(f"[bold]{raw}[/bold]")
+    warn("store it now: only its hash is saved and it cannot be shown again")
+    return 0
+
+
+def list_tokens_cmd(args) -> int:
+    """List API tokens with lifecycle metadata (never the secret)."""
+    from ...core.tokens import list_tokens
+    from .._console import print_json, print_table
+
+    rows = list_tokens(getattr(args, "username", None))
+    if args.json:
+        print_json(rows)
+        return 0
+    if not rows:
+        console.print("no API tokens")
+        return 0
+    print_table(
+        ["id", "user", "name", "expires", "last used", "revoked"],
+        [
+            [
+                row["id"],
+                row["username"] or "-",
+                row["name"] or "-",
+                (row["expires_at"] or "never")[:10]
+                if row["expires_at"]
+                else "never",
+                (row["last_used_at"] or "-")[:16].replace("T", " ")
+                if row["last_used_at"]
+                else "-",
+                "yes" if row["revoked"] else "no",
+            ]
+            for row in rows
+        ],
+    )
+    return 0
+
+
+def revoke_token_cmd(args) -> int:
+    """Revoke one API token by id."""
+    from ...core.audit import log_event
+    from ...core.tokens import revoke_token
+    from .._console import print_json
+
+    token_id = int(args.token_id)
+    if not revoke_token(token_id):
+        error(f"no API token with id {token_id}")
+        return 1
+    try:
+        log_event(
+            user=_actor(),
+            action="auth.token.revoke",
+            details=f"id={token_id}",
+        )
+    except Exception:  # noqa: BLE001 - auditing is best effort
+        pass
+    if args.json:
+        print_json({"id": token_id, "revoked": True})
+    else:
+        success(f"API token #{token_id} revoked")
+    return 0
+
+
 # -- helpers ---------------------------------------------------------------
+
+
+def _actor() -> str:
+    """Best-effort local actor name for CLI audit events."""
+    import os
+
+    return os.environ.get("USERNAME") or os.environ.get("USER") or "cli"
 
 
 def _parse_secrets(pairs: list) -> dict:

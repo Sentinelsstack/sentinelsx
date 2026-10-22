@@ -105,6 +105,10 @@
         <label for="triage-assignee">assignee</label>
         <input id="triage-assignee" type="text" placeholder="operator">
       </div>
+      <div class="field">
+        <label for="triage-comment">note</label>
+        <input id="triage-comment" type="text" placeholder="justification (audited)">
+      </div>
       <button class="run-btn" type="submit">apply</button>
     </form>
     <p class="muted" id="triage-note">Changes follow the workflow transitions and are written to the audit log.</p>
@@ -152,9 +156,11 @@
       .split(",").map(function (item) { return item.trim(); })
       .filter(function (item) { return item.length > 0; });
     var assignee = document.getElementById("triage-assignee").value.trim();
+    var comment = document.getElementById("triage-comment").value.trim();
     if (status) { payload.status = status; }
     if (tags.length) { payload.add_tags = tags; }
     if (assignee) { payload.assignee = assignee; }
+    if (comment) { payload.note = comment; }
     if (!Object.keys(payload).length && !status) {
       note.textContent = "nothing to change";
       note.classList.add("warn");

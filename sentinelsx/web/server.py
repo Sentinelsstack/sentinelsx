@@ -424,6 +424,7 @@ def create_app(auth: Any = None) -> Flask:
         remove_tags = body.get("remove_tags") or []
         assignee = body.get("assignee")
         clear_assignee = bool(body.get("clear_assignee", False))
+        note = str(body.get("note") or "").strip()
         if status is not None and status not in STATUSES:
             return None, (
                 jsonify(
@@ -447,12 +448,15 @@ def create_app(auth: Any = None) -> Flask:
                 )
         if assignee is not None and not isinstance(assignee, str):
             return None, (jsonify({"error": "assignee must be a string"}), 400)
+        if not isinstance(body.get("note", ""), str):
+            return None, (jsonify({"error": "note must be a string"}), 400)
         if (
             status is None
             and not add_tags
             and not remove_tags
             and assignee is None
             and not clear_assignee
+            and not note
         ):
             return None, (jsonify({"error": "nothing to change"}), 400)
         return (
@@ -462,6 +466,7 @@ def create_app(auth: Any = None) -> Flask:
                 "remove_tags": remove_tags,
                 "assignee": assignee,
                 "clear_assignee": clear_assignee,
+                "note": note,
             },
             None,
         )
@@ -605,6 +610,7 @@ def create_app(auth: Any = None) -> Flask:
             "status": args.get("status") or None,
             "confidence": args.get("confidence") or None,
             "tag": args.get("tag") or None,
+            "assignee": args.get("assignee") or None,
         }
         try:
             findings = load_findings(**filters, limit=limit, offset=offset)
@@ -638,6 +644,7 @@ def create_app(auth: Any = None) -> Flask:
                 status=request.args.get("status") or None,
                 confidence=request.args.get("confidence") or None,
                 tag=request.args.get("tag") or None,
+                assignee=request.args.get("assignee") or None,
             )
         except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
             return (
@@ -690,6 +697,7 @@ def create_app(auth: Any = None) -> Flask:
                 status=args.get("status") or None,
                 confidence=args.get("confidence") or None,
                 tag=args.get("tag") or None,
+                assignee=args.get("assignee") or None,
                 limit=limit or None,
             )
             if not include_triaged:
@@ -967,6 +975,7 @@ def create_app(auth: Any = None) -> Flask:
             "module": args.get("module") or None,
             "target": args.get("target") or None,
             "tag": args.get("tag") or None,
+            "assignee": args.get("assignee") or None,
         }
         page_error = ""
         try:
