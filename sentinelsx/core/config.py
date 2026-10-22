@@ -76,6 +76,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "severities": ["info", "low", "medium", "high", "critical"],
     },
     "reporting": {"output_dir": "reports"},
+    "notifications": {
+        "webhook_url": "",
+        "min_severity": "high",
+        "timeout": 5,
+    },
     "web": {"host": "127.0.0.1", "port": 5000},
 }
 
@@ -104,6 +109,18 @@ SETTINGS_SCHEMA: dict[str, tuple[tuple[str, ...], str]] = {
     ),
     "defensive.severities": (("list",), "severity vocabulary (low -> high)"),
     "reporting.output_dir": (("str",), "default directory for generated reports"),
+    "notifications.webhook_url": (
+        ("str",),
+        "default webhook for `sentinelsx notify` (empty = disabled)",
+    ),
+    "notifications.min_severity": (
+        ("str",),
+        "minimum severity included in notifications",
+    ),
+    "notifications.timeout": (
+        ("number",),
+        "webhook request timeout (seconds)",
+    ),
     "web.host": (("str",), "web console bind address"),
     "web.port": (("int",), "web console port"),
 }

@@ -142,27 +142,80 @@ function collectOptions(form) {
   return options;
 }
 
+async function pollJobLoop(jobId) {
+  for (;;) {
+    const res = ensureAuth(
+      await fetch(`/api/jobs/${jobId}`)
+    );
+    if (!res.ok) {
+      output.textContent = `job ${jobId}: poll failed (${res.status})`;
+      return;
+    }
+    const data = await res.json();
+    let text = `$ sentinelsx ${(data.argv || []).join(" ")}\n[background job ${data.id} - ${data.status}${data.cancel_requested ? " (cancel requested)" : ""}]\n\n`;
+    text += (data.output || []).join("\n");
+    if (data.error) text += `\n\nERROR: ${data.error}`;
+    if (typeof data.exit_code === "number") text += `\n\n[exit code: ${data.exit_code}]`;
+    output.textContent = text;
+    if (data.status !== "queued" && data.status !== "running") return;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+}
+
+// Follow a job over SSE. Resolves true when the stream reported "end",
+// false when it timed out / failed (the caller then falls back to polling).
+function streamJob(jobId) {
+  return new Promise((resolve) => {
+    if (typeof EventSource === "undefined") {
+      resolve(false);
+      return;
+    }
+    const source = new EventSource(`/api/jobs/${jobId}/stream`);
+    let lines = [];
+    let state = "queued";
+    let settled = false;
+    const finish = (completed) => {
+      if (settled) return;
+      settled = true;
+      source.close();
+      resolve(completed);
+    };
+    const render = () => {
+      output.textContent =
+        `[background job ${jobId} - ${state}]\n\n` + lines.join("\n");
+    };
+    source.addEventListener("output", (event) => {
+      try {
+        const item = JSON.parse(event.data);
+        if (typeof item.line === "string") lines[item.index] = item.line;
+      } catch (err) {
+        return;
+      }
+      render();
+    });
+    source.addEventListener("status", (event) => {
+      try {
+        state = JSON.parse(event.data).status || "running";
+      } catch (err) {
+        state = "running";
+      }
+      render();
+    });
+    source.addEventListener("end", () => finish(true));
+    source.addEventListener("timeout", () => finish(false));
+    source.onerror = () => finish(false);
+  });
+}
+
 async function pollJob(jobId, cmd, bgBtn) {
   bgBtn.disabled = true;
   results.classList.remove("hidden");
   try {
-    for (;;) {
-      const res = ensureAuth(
-        await fetch(`/api/jobs/${jobId}`)
-      );
-      if (!res.ok) {
-        output.textContent = `job ${jobId}: poll failed (${res.status})`;
-        break;
-      }
-      const data = await res.json();
-      let text = `$ sentinelsx ${(data.argv || []).join(" ")}\n[background job ${data.id} - ${data.status}${data.cancel_requested ? " (cancel requested)" : ""}]\n\n`;
-      text += (data.output || []).join("\n");
-      if (data.error) text += `\n\nERROR: ${data.error}`;
-      if (typeof data.exit_code === "number") text += `\n\n[exit code: ${data.exit_code}]`;
-      output.textContent = text;
-      if (data.status !== "queued" && data.status !== "running") break;
-      await new Promise((resolve) => setTimeout(resolve, 800));
-    }
+    const streamed = await streamJob(jobId);
+    // One final snapshot carries argv/error/exit code; after a failed stream
+    // the same helper keeps polling until the job finishes.
+    if (!streamed) output.textContent = `[background job ${jobId} - reconnecting]\n`;
+    await pollJobLoop(jobId);
   } catch (err) {
     output.textContent = `polling failed: ${err}`;
   } finally {
@@ -179,7 +232,7 @@ document.querySelectorAll(".bg-btn").forEach((btn) =>
     const extra = form.querySelector(".extra-args");
     if (extra && extra.value.trim()) body.extra_args = extra.value.trim();
 
-    bgBtn.disabled = true;
+    btn.disabled = true;
     try {
       const res = ensureAuth(
         await fetch("/api/jobs", {
@@ -192,14 +245,14 @@ document.querySelectorAll(".bg-btn").forEach((btn) =>
       if (!res.ok) {
         output.textContent = `job submit failed: ${data.error || res.status}`;
         results.classList.remove("hidden");
-        bgBtn.disabled = false;
+        btn.disabled = false;
         return;
       }
       pollJob(data.id, cmd, btn);
     } catch (err) {
       output.textContent = `submit failed: ${err}`;
       results.classList.remove("hidden");
-      bgBtn.disabled = false;
+      btn.disabled = false;
     }
   })
 );
