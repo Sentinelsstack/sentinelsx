@@ -514,6 +514,7 @@ def build() -> Path:
                 ["--status S / --confidence C / --tag T", "Workflow filters (new..closed, confirmed/possible, label)"],
                 ["--target PREFIX", "Filter by target prefix"],
                 ["--assignee A", "Filter by the current assignee (exact)"],
+                ["--run ID", "Only findings produced by this run (see runs)"],
                 ["--limit N / --json", "Row cap / raw JSON"],
                 ["--export PATH / --format FMT", "Write the selection as jsonl (full records), csv (stable columns) or sarif (CI-ready)"],
                 ["--id UUID | --all", "Selection for the triage actions below"],
@@ -528,8 +529,26 @@ def build() -> Path:
                 "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli --note 'reproduced'\n"
                 "sentinelsx findings --all --target 10.0.0.5 --assign alice\n"
                 "sentinelsx findings --assignee alice\n"
+                "sentinelsx findings --run 42 --summary\n"
                 "sentinelsx findings --status confirmed --export audit.csv --format csv\n"
                 "sentinelsx findings --severity high --export ci.sarif --format sarif"
+            ],
+        ),
+        cmd_ref(
+            "runs",
+            "List the shared run ledger: every module that persisted findings, including clean runs with zero findings.",
+            "sentinelsx runs [filters]",
+            [
+                ["--module M", "Only runs from this module"],
+                ["--target PREFIX", "Filter by target prefix"],
+                ["--status S", "running|finished|failed"],
+                ["--limit N / --offset N", "Paging (default 50)"],
+                ["--json", "Machine-readable output"],
+            ],
+            [
+                "sentinelsx runs --limit 20\n"
+                "sentinelsx runs --module webapp --status failed --json\n"
+                "sentinelsx findings --run 42"
             ],
         ),
         cmd_ref(
@@ -755,13 +774,15 @@ def build() -> Path:
         p(
             "Authenticated automation can use the stable JSON API under <font name='Courier'>/api/v1</font>: "
             "<font name='Courier'>/api/v1/version</font> (discovery), <font name='Courier'>/api/v1/findings</font> "
-            "(the same filters as the findings command plus <i>limit</i>/<i>offset</i>, status, confidence and tag; "
-            "responses carry <i>total</i>, <i>count</i>, <i>offset</i> and an <i>X-Total-Count</i> header, and pages walk "
-            "from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font> "
+            "(the same filters as the findings command plus <i>limit</i>/<i>offset</i>, status, confidence, tag and "
+            "<i>run_id</i>; responses carry <i>total</i>, <i>count</i>, <i>offset</i> and an <i>X-Total-Count</i> header, "
+            "and pages walk from newest to oldest), <font name='Courier'>/api/v1/findings/&lt;id&gt;</font> "
             "(detail, <font name='Courier'>/history</font> for the triage timeline, <font name='Courier'>/triage</font> "
             "to change it), <font name='Courier'>/api/v1/findings/export</font> (csv/jsonl/sarif downloads), "
             "<font name='Courier'>/api/v1/findings/summary</font> (severity/status/module/confidence counts for the same "
-            "filters), <font name='Courier'>/api/v1/audit</font> (operator/admin audit trail + chain verdict) and "
+            "filters), <font name='Courier'>/api/v1/runs</font> and <font name='Courier'>/api/v1/runs/&lt;id&gt;</font> "
+            "(run history, incl. clean/failed runs and their findings), <font name='Courier'>/api/v1/audit</font> "
+            "(operator/admin audit trail + chain verdict) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
             "<font name='Courier'>/api/v1/jobs/&lt;id&gt;/stream</font> is a Server-Sent Events feed: it replays the "
             "captured output as <i>event: output</i> frames, sends <i>event: status</i> on every state change and "
@@ -771,12 +792,13 @@ def build() -> Path:
         code(
             "curl -s http://127.0.0.1:5000/healthz\n"
             "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5&offset=0\n"
+            "curl -s http://127.0.0.1:5000/api/v1/runs?limit=5\n"
             "curl -N http://127.0.0.1:5000/api/v1/jobs/<id>/stream"
         ),
         h2("4.7 Findings browser and triage"),
         p(
             "The console's <font name='Courier'>/findings</font> page is a browser for the persisted findings table: "
-            "filter by severity, workflow status, module, target prefix, tag and assignee, then page through the results "
+            "filter by severity, workflow status, module, target prefix, tag, assignee or run id, then page through the results "
             "(pages walk from newest to oldest). Viewers get a read-only table; operators and admins also get a per-row "
             "status control. Clicking a title opens <font name='Courier'>/findings/&lt;id&gt;</font>, which shows the "
             "evidence, remediation, references, raw module data and the audited triage timeline for that finding, plus a "
@@ -817,7 +839,7 @@ def build() -> Path:
             "link that applies that filter to the table, so an operator can go from the corpus overview to the critical "
             "queue in one click. Programmatic clients get the same numbers from "
             "<font name='Courier'>GET /api/v1/findings/summary</font>, which accepts every list filter "
-            "(module, severity, target, category, status, confidence, tag, assignee) and returns "
+            "(module, severity, target, category, status, confidence, tag, assignee, run_id) and returns "
             "<i>total</i>, <i>dismissed</i>, <i>by_severity</i>, <i>by_status</i>, <i>by_module</i> and "
             "<i>by_confidence</i> (zero buckets are omitted)."
         ),
@@ -921,6 +943,40 @@ def build() -> Path:
         ),
     ]
 
+    # ------------------------------------------------- 4.11 run history
+    story += [
+        h2("4.11 Run history"),
+        p(
+            "Every module that persists findings records a <b>run</b>: module, target, status, start/finish timestamps, "
+            "options and the finding count. Clean runs (zero findings) are recorded as well, so an empty result is "
+            "distinguishable from a run that never happened; a broken result mapping or a failed database write is "
+            "recorded as <i>failed</i> with the error text. The ledger replaces the old network-scan-only archive: "
+            "existing scan rows are migrated in place (schema v7) and keep their findings linked by run id."
+        ),
+        p(
+            "Use <font name='Courier'>sentinelsx runs</font> for the newest-first history, optionally narrowed by "
+            "module, target prefix or status. <font name='Courier'>--json</font> is pipeline-friendly. To inspect one "
+            "run's findings, pass its id to <font name='Courier'>findings --run ID</font> (the summary and export "
+            "filters understand it too). The console mirrors this at <font name='Courier'>/runs</font> and "
+            "<font name='Courier'>/runs/&lt;id&gt;</font>; the JSON API exposes "
+            "<font name='Courier'>GET /api/v1/runs</font> and <font name='Courier'>GET /api/v1/runs/&lt;id&gt;</font> "
+            "(run metadata plus the findings it produced)."
+        ),
+        code(
+            "sentinelsx runs --limit 20\n"
+            "sentinelsx runs --module webapp --status failed --json\n"
+            "sentinelsx findings --run 42\n"
+            "sentinelsx findings --run 42 --summary\n"
+            "curl -s 'http://127.0.0.1:5000/api/v1/runs/42?limit=50'"
+        ),
+        p(
+            "Because <font name='Courier'>diff</font> reads the ledger, a later clean run becomes the new baseline: "
+            "findings that disappeared are reported as resolved instead of the previous non-empty run being reused. "
+            "Runs themselves are read-only history - triage still happens on findings, and retention "
+            "(<font name='Courier'>admin prune</font>) removes findings without inventing new run rows."
+        ),
+    ]
+
     # --------------------------------------------------------- 5. security
     story += [
         h1("5. Scope, engagements and hardened mode"),
@@ -993,8 +1049,9 @@ def build() -> Path:
             "# 3) CVE correlation + web application pass\n"
             "sentinelsx webapp --target http://10.0.0.5 --crawl --dirs --waf\n"
             "\n"
-            "# 4) findings, diffs, reports\n"
+            "# 4) findings, run history, diffs, reports\n"
             "sentinelsx findings --summary\n"
+            "sentinelsx runs --limit 10\n"
             "sentinelsx diff --target 10.0.0.5\n"
             "sentinelsx topology --input scan.json --format dot --output topo.dot\n"
             "sentinelsx report --input scan.json --format html --output report.html\n"

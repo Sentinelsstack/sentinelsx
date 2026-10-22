@@ -115,6 +115,18 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Generic run history** (schema v7): the write-only `scans` archive is now
+  the run ledger for every finding-producing module. Scans, webapp, recon,
+  password and defensive runs record module, target, status, timestamps,
+  options and an error field; clean runs with zero findings are recorded too,
+  and a failed mapping/write is visible as a `failed` run. Existing scan rows
+  are migrated in place (`module=scan`, target backfilled from `targets.host`).
+  Query them with `sentinelsx runs [--module M] [--target P] [--status S]
+  [--limit N] [--json]`, filter findings with `findings --run ID` /
+  `?run_id=ID`, or browse `/runs` and `/runs/<id>`; the JSON API exposes
+  `GET /api/v1/runs` and `GET /api/v1/runs/<id>` (metadata + produced findings).
+  `diff` reads the same ledger, so a clean run is a real baseline (everything
+  from the previous run is reported as resolved).
 - **Alerts**: `sentinelsx notify --webhook URL [--min-severity high]
   [--status S] [--module M] [--target PREFIX] [--limit N] [--timeout S]
   [--dry-run] [--json]` POSTs a compact JSON envelope of actionable findings
