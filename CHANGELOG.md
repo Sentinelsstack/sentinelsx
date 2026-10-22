@@ -110,6 +110,21 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **API tokens for automation** (schema v6): `sentinelsx admin create-token
+  --username USER [--name ci] [--days 30]` issues a high-entropy `sx_...`
+  credential shown once; only its SHA-256 digest is stored. Tokens inherit the
+  user's role, respect account deactivation, expiry and revocation
+  (`admin list-tokens`, `admin revoke-token --id N`), authenticate with
+  `Authorization: Bearer ...` and - because the credential travels in a header
+  rather than a cookie - do not need the CSRF token. Creation/revocation are
+  audited (`auth.token.create` / `auth.token.revoke`) without the secret.
+- **Triage notes**: `findings --id ID --set-status ... --note TEXT` and the
+  `note` field on both triage APIs record operator justification in the
+  `findings.triage` audit event (max 2000 chars); a note on its own is a valid,
+  audited comment. The finding detail form gained the same field.
+- **Assignee filtering**: `findings --assignee OPERATOR`,
+  `GET /api/v1/findings?assignee=...`, the summary/export endpoints and the
+  `/findings` filter form all narrow the table to one owner.
 - **Findings dashboard**: `GET /api/v1/findings/summary` returns `total`,
   `dismissed` and per-severity/status/module/confidence counts for the same
   filters as the listing; `/findings` renders them as clickable chips (a chip

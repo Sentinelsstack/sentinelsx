@@ -513,18 +513,21 @@ def build() -> Path:
                 ["--module M / --category C", "scan|recon|webapp|password|defensive|..."],
                 ["--status S / --confidence C / --tag T", "Workflow filters (new..closed, confirmed/possible, label)"],
                 ["--target PREFIX", "Filter by target prefix"],
+                ["--assignee A", "Filter by the current assignee (exact)"],
                 ["--limit N / --json", "Row cap / raw JSON"],
                 ["--export PATH / --format FMT", "Write the selection as jsonl (full records), csv (stable columns) or sarif (CI-ready)"],
                 ["--id UUID | --all", "Selection for the triage actions below"],
                 ["--set-status S", "Move the selection through the legal transitions"],
                 ["--add-tag T / --remove-tag T", "Label findings (repeatable)"],
                 ["--assign OP / --unassign", "Set or clear the assignee"],
+                ["--note TEXT", "Audited justification for the change (max 2000 chars)"],
             ],
             [
                 "sentinelsx findings --summary\n"
                 "sentinelsx findings --severity high --module scan --limit 20\n"
-                "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli\n"
+                "sentinelsx findings --id 4f2c... --set-status confirmed --add-tag sqli --note 'reproduced'\n"
                 "sentinelsx findings --all --target 10.0.0.5 --assign alice\n"
+                "sentinelsx findings --assignee alice\n"
                 "sentinelsx findings --status confirmed --export audit.csv --format csv\n"
                 "sentinelsx findings --severity high --export ci.sarif --format sarif"
             ],
@@ -753,11 +756,11 @@ def build() -> Path:
         h2("4.7 Findings browser and triage"),
         p(
             "The console's <font name='Courier'>/findings</font> page is a browser for the persisted findings table: "
-            "filter by severity, workflow status, module, target prefix and tag, then page through the results (pages "
-            "walk from newest to oldest). Viewers get a read-only table; operators and admins also get a per-row status "
-            "control. Clicking a title opens <font name='Courier'>/findings/&lt;id&gt;</font>, which shows the evidence, "
-            "remediation, references, raw module data and the audited triage timeline for that finding, plus a fuller "
-            "triage form (status, extra tags, assignee)."
+            "filter by severity, workflow status, module, target prefix, tag and assignee, then page through the results "
+            "(pages walk from newest to oldest). Viewers get a read-only table; operators and admins also get a per-row "
+            "status control. Clicking a title opens <font name='Courier'>/findings/&lt;id&gt;</font>, which shows the "
+            "evidence, remediation, references, raw module data and the audited triage timeline for that finding, plus a "
+            "fuller triage form (status, extra tags, assignee and a justification note)."
         ),
         *bullets(
             [
@@ -794,7 +797,7 @@ def build() -> Path:
             "link that applies that filter to the table, so an operator can go from the corpus overview to the critical "
             "queue in one click. Programmatic clients get the same numbers from "
             "<font name='Courier'>GET /api/v1/findings/summary</font>, which accepts every list filter "
-            "(module, severity, target, category, status, confidence, tag) and returns "
+            "(module, severity, target, category, status, confidence, tag, assignee) and returns "
             "<i>total</i>, <i>dismissed</i>, <i>by_severity</i>, <i>by_status</i>, <i>by_module</i> and "
             "<i>by_confidence</i> (zero buckets are omitted)."
         ),
@@ -822,6 +825,42 @@ def build() -> Path:
             "sentinelsx admin prune --older-than 30 --only-dismissed --yes --vacuum --json\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/findings/summary?severity=high'\n"
             "curl -s 'http://127.0.0.1:5000/api/v1/audit?action=findings.triage&limit=20'"
+        ),
+    ]
+
+    # ------------------------------------------------- 4.9 automation tokens
+    story += [
+        h2("4.9 API tokens, triage notes and assignee filters"),
+        p(
+            "CI jobs and scripts should not share an interactive password or juggle session cookies. "
+            "<font name='Courier'>sentinelsx admin create-token --username analyst --name ci --days 30</font> issues a "
+            "credential shown exactly once; only its SHA-256 digest is stored, so a database leak cannot be replayed. The "
+            "token inherits the account's role (a viewer token cannot triage), stops working when the account is "
+            "deactivated, expires after the requested lifetime (<font name='Courier'>--days 0</font> = never) and can be "
+            "revoked with <font name='Courier'>admin revoke-token --id N</font>. "
+            "<font name='Courier'>admin list-tokens</font> shows the lifecycle metadata (never the secret). Creation and "
+            "revocation append <i>auth.token.create</i> / <i>auth.token.revoke</i> audit events."
+        ),
+        p(
+            "Send the token as <font name='Courier'>Authorization: Bearer sx_...</font>. Because it travels in a header "
+            "rather than a cookie, the CSRF double-submit check is not required, so a one-line curl works. Tokens only "
+            "exist when the console runs with <font name='Courier'>--auth</font>."
+        ),
+        code(
+            "sentinelsx admin create-token --username analyst --name ci --days 30\n"
+            "curl -s http://127.0.0.1:5000/api/v1/findings -H 'Authorization: Bearer sx_...'\n"
+            "curl -X POST http://127.0.0.1:5000/api/v1/findings/<id>/triage \\\n"
+            "  -H 'Authorization: Bearer sx_...' -H 'Content-Type: application/json' \\\n"
+            "  -d '{\"status\": \"confirmed\", \"note\": \"reproduced on staging\"}'\n"
+            "sentinelsx findings --id <id> --set-status confirmed --note 'reproduced on staging'\n"
+            "sentinelsx findings --assignee analyst"
+        ),
+        p(
+            "Triage changes accept an optional <i>note</i> (CLI <font name='Courier'>--note</font>, API <i>note</i>, "
+            "detail-page field). It is folded into the <i>findings.triage</i> audit detail as operator justification; a "
+            "note alone counts as an audited update and leaves the status untouched. Assignees can be filtered with "
+            "<font name='Courier'>--assignee</font> and the <i>assignee</i> query parameter on the list, summary, export "
+            "and page endpoints."
         ),
     ]
 
