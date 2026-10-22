@@ -16,6 +16,7 @@
   <nav id="tabs">
     <a class="tab" href="{{ url_for('index') }}">console</a>
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
     {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
   </nav>
   {% if auth_role %}

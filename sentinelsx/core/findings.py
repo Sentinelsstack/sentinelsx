@@ -475,7 +475,7 @@ def load_runs(
 
     Returns up to *limit* ``(run_id, findings)`` tuples ordered **outdated
     first**: index ``0`` is the older baseline, index ``-1`` the newest run.
-    Runs with no ``run_id`` (non-scan modules) are excluded.
+    Findings without a ``run_id`` (e.g. plugin emissions) are excluded.
     """
     if _database.SessionLocal is None:
         _database.init_db()
@@ -634,6 +634,7 @@ def _apply_filters(
     confidence: str | None = None,
     tag: str | None = None,
     assignee: str | None = None,
+    run_id: int | None = None,
 ) -> Any:
     """Apply the shared findings filters to a SQLAlchemy query.
 
@@ -658,6 +659,8 @@ def _apply_filters(
         query = query.filter(record.tags.like(f'%"{tag}"%'))
     if assignee:
         query = query.filter(record.assignee == assignee)
+    if run_id is not None:
+        query = query.filter(record.run_id == int(run_id))
     return query
 
 
@@ -672,6 +675,7 @@ def load_findings(
     confidence: str | None = None,
     tag: str | None = None,
     assignee: str | None = None,
+    run_id: int | None = None,
 ) -> list[Finding]:
     """Query persisted findings into canonical :class:`Finding` objects.
 
@@ -686,6 +690,7 @@ def load_findings(
         confidence: Filter by detector confidence.
         tag: Filter by tag (exact match on the decoded list).
         assignee: Filter by the current assignee (exact match).
+        run_id: Filter by producing run (the id shown by ``sentinelsx runs``).
     """
     if _database.SessionLocal is None:
         _database.init_db()
@@ -701,6 +706,7 @@ def load_findings(
             confidence=confidence,
             tag=tag,
             assignee=assignee,
+            run_id=run_id,
         )
         query = query.order_by(_database.FindingRecord.discovered_at.desc())
         if offset and int(offset) > 0:
@@ -733,6 +739,7 @@ def count_findings(
     confidence: str | None = None,
     tag: str | None = None,
     assignee: str | None = None,
+    run_id: int | None = None,
 ) -> int:
     """Count findings matching the shared filters (for API pagination)."""
     from sqlalchemy import func
@@ -752,6 +759,7 @@ def count_findings(
             confidence=confidence,
             tag=tag,
             assignee=assignee,
+            run_id=run_id,
         )
         return int(query.scalar() or 0)
     finally:
@@ -767,6 +775,7 @@ def summarize_findings(
     confidence: str | None = None,
     tag: str | None = None,
     assignee: str | None = None,
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Aggregate counts by severity, status, module and confidence.
 
@@ -784,7 +793,7 @@ def summarize_findings(
     session = _database.get_session()
     try:
         record = _database.FindingRecord
-        filters = {
+        filters: dict[str, Any] = {
             "module": module,
             "severity": severity,
             "target": target,
@@ -793,6 +802,7 @@ def summarize_findings(
             "confidence": confidence,
             "tag": tag,
             "assignee": assignee,
+            "run_id": run_id,
         }
         counts: dict[str, Counter[str]] = {}
         if tag:

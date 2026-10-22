@@ -83,7 +83,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -234,6 +234,60 @@ def _migration_v5_v6(conn: Any) -> None:
 
 
 _MIGRATIONS[5] = _migration_v5_v6
+
+
+def _migration_v6_v7(conn: Any) -> None:
+    """v6 -> v7: turn ``scans`` into the generic run ledger.
+
+    Adds ``module`` (producer), ``target`` (denormalised target label) and
+    ``error`` (failed runs), backfills the target label from the legacy
+    ``targets`` relation, and indexes the filters used by the runs API.
+    Guarded column-by-column because ``create_all`` already produced the
+    final schema on fresh databases.
+    """
+    inspector = inspect(conn)
+    columns = {col["name"] for col in inspector.get_columns("scans")}
+    if "module" not in columns:
+        conn.execute(
+            sqlalchemy_text(
+                "ALTER TABLE scans ADD COLUMN module VARCHAR(32) "
+                "NOT NULL DEFAULT 'scan'"
+            )
+        )
+    if "target" not in columns:
+        conn.execute(
+            sqlalchemy_text(
+                "ALTER TABLE scans ADD COLUMN target VARCHAR(255) "
+                "NOT NULL DEFAULT ''"
+            )
+        )
+    if "error" not in columns:
+        conn.execute(
+            sqlalchemy_text(
+                "ALTER TABLE scans ADD COLUMN error TEXT NOT NULL DEFAULT ''"
+            )
+        )
+    conn.execute(
+        sqlalchemy_text(
+            "CREATE INDEX IF NOT EXISTS ix_scans_module_started "
+            "ON scans (module, started_at)"
+        )
+    )
+    conn.execute(
+        sqlalchemy_text(
+            "CREATE INDEX IF NOT EXISTS ix_scans_target ON scans (target)"
+        )
+    )
+    conn.execute(
+        sqlalchemy_text(
+            "UPDATE scans SET target = COALESCE("
+            "(SELECT host FROM targets WHERE targets.id = scans.target_id), ''"
+            ") WHERE target = ''"
+        )
+    )
+
+
+_MIGRATIONS[6] = _migration_v6_v7
 
 
 def _apply_migrations(engine: Any) -> None:
@@ -400,28 +454,40 @@ class Target(Base):
     created_at = Column(DateTime, nullable=False, default=_utcnow)
 
     creator = relationship("User", back_populates="targets")
-    scans = relationship("Scan", back_populates="target", cascade="all, delete-orphan")
+    scans = relationship("Scan", back_populates="target_record", cascade="all, delete-orphan")
 
 
 class Scan(Base):
-    """A network scan run by the native scanner."""
+    """A persisted run of any finding-producing module.
+
+    Historically this table was a network-scan archive (``raw_result`` plus
+    child ``Vulnerability`` rows).  Schema v7 turns it into the generic run
+    ledger: every module records ``module``/``target``/timestamps here and
+    binds its canonical findings through ``findings.run_id``.  ``scan_type``
+    is the legacy NOT NULL column and mirrors ``module``.
+    """
 
     __tablename__ = "scans"
 
     id = Column(Integer, primary_key=True)
     target_id = Column(Integer, ForeignKey("targets.id"), nullable=True, index=True)
+    module = Column(String(32), nullable=False, default="scan")
+    target = Column(String(255), nullable=False, default="", index=True)
     scan_type = Column(String(32), nullable=False)
     options = Column(Text, nullable=False, default="{}")  # JSON
     status = Column(String(16), nullable=False, default="pending")
     started_at = Column(DateTime, nullable=False, default=_utcnow)
     finished_at = Column(DateTime, nullable=True)
-    raw_result = Column(Text, nullable=False, default="")  # JSON
+    raw_result = Column(Text, nullable=False, default="")  # JSON (scan archive)
+    error = Column(Text, nullable=False, default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-    target = relationship("Target", back_populates="scans")
+    target_record = relationship("Target", back_populates="scans")
     vulnerabilities = relationship(
         "Vulnerability", back_populates="scan", cascade="all, delete-orphan"
     )
+
+    __table_args__ = (Index("ix_scans_module_started", "module", "started_at"),)
 
 
 class Vulnerability(Base):
@@ -500,7 +566,7 @@ class FindingRecord(Base):
     discovered_at = Column(DateTime, nullable=False, default=_utcnow, index=True)
     fingerprint = Column(String(64), nullable=False, index=True)
     raw = Column(Text, nullable=False, default="")  # JSON of module-specific data
-    run_id = Column(Integer, nullable=True, index=True)  # scans.id for scan findings
+    run_id = Column(Integer, nullable=True, index=True)  # scans.id (run ledger)
     # -- v4: engagement model -------------------------------------------------
     cvss_vector = Column(String(128), nullable=True)
     cvss_source = Column(String(16), nullable=False, default="none")

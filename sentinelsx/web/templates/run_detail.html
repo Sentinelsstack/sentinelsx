@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Run #{{ run.id }}</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">run</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab active" href="{{ url_for('runs_page') }}">runs</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  <section class="panel">
+    <p class="muted"><a class="finding-link" href="{{ url_for('runs_page') }}">&larr; back to runs</a></p>
+    <h2>Run #{{ run.id }}</h2>
+    <p>
+      <span class="badge">{{ run.module }}</span>
+      <span class="badge">{{ run.status }}</span>
+      {% if run.finding_count %}<span class="badge">{{ run.finding_count }} finding(s)</span>{% endif %}
+    </p>
+    <dl class="detail-grid">
+      <dt>target</dt><dd class="mono">{{ run.target or '&mdash;'|safe }}</dd>
+      <dt>module</dt><dd>{{ run.module }}</dd>
+      <dt>status</dt><dd>{{ run.status }}</dd>
+      <dt>started</dt><dd class="mono">{{ run.started_at or '&mdash;'|safe }}</dd>
+      <dt>finished</dt><dd class="mono">{{ run.finished_at or '&mdash;'|safe }}</dd>
+      <dt>findings</dt><dd><a class="finding-link" href="{{ url_for('findings_page', run_id=run.id) }}">{{ total }} in findings</a></dd>
+      {% if run.created_by %}<dt>created by</dt><dd>{{ run.created_by }}</dd>{% endif %}
+    </dl>
+    {% if run.error %}
+    <p class="warn">Run error: {{ run.error }}</p>
+    {% endif %}
+    {% if run.options %}
+    <h3>Options</h3>
+    <pre class="mono">{{ run.options | tojson(indent=2) }}</pre>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Findings from this run</h2>
+    {% if findings %}
+    <table class="finding-table">
+      <thead>
+        <tr>
+          <th>severity</th>
+          <th>finding</th>
+          <th>target</th>
+          <th>module</th>
+          <th>status</th>
+          <th>cvss</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in findings %}
+        <tr>
+          <td><span class="badge sev-{{ f.get('severity', 'info') }}">{{ f.get('severity', 'info') }}</span></td>
+          <td><a class="finding-link" href="{{ url_for('finding_detail', finding_id=f.get('id', '')) }}"><strong>{{ f.get('title', 'untitled') }}</strong></a></td>
+          <td class="mono">{{ f.get('target', '') }}</td>
+          <td>{{ f.get('module', '') }}</td>
+          <td>{{ f.get('status', 'new') }}</td>
+          <td>{% if f.get('cvss') is not none %}<span class="mono">{{ '%.1f'|format(f.get('cvss')) }}</span>{% else %}<span class="muted">&mdash;</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if total > findings|length %}
+    <p class="muted">Showing the newest {{ findings|length }} of {{ total }} findings; <a class="finding-link" href="{{ url_for('findings_page', run_id=run.id) }}">open in findings</a> for the full list.</p>
+    {% endif %}
+    {% else %}
+    <p class="muted">This run produced no findings (a clean run, or a mapping failure recorded in the run status).</p>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

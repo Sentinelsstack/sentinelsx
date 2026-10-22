@@ -327,6 +327,19 @@ FORMS: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _parse_run_id(raw: str | None) -> tuple[int | None, str | None]:
+    """Parse the optional ``run_id`` query filter.
+
+    Returns ``(value, error)``; an empty/missing filter is ``(None, None)``.
+    """
+    if raw is None or raw == "":
+        return None, None
+    try:
+        return int(raw), None
+    except ValueError:
+        return None, f"run_id must be an integer, got {raw!r}"
+
+
 def _dispatch_allowed(command: str) -> str | None:
     """Role policy for tool dispatch (``None`` = allowed, else the error)."""
     from .auth import command_allowed
@@ -579,6 +592,8 @@ def create_app(auth: Any = None) -> Flask:
                     "/api/v1/findings/<id>/history",
                     "/api/v1/findings/<id>/triage",
                     "/api/v1/findings/triage",
+                    "/api/v1/runs",
+                    "/api/v1/runs/<id>",
                     "/api/v1/jobs",
                     "/api/v1/jobs/<id>",
                     "/api/v1/jobs/<id>/stream",
@@ -602,7 +617,10 @@ def create_app(auth: Any = None) -> Flask:
             return jsonify({"error": "limit and offset must be integers"}), 400
         limit = max(0, min(limit, 1000))
         offset = max(0, offset)
-        filters = {
+        run_id, run_error = _parse_run_id(args.get("run_id"))
+        if run_error:
+            return jsonify({"api": API_VERSION, "error": run_error}), 400
+        filters: dict[str, Any] = {
             "module": args.get("module") or None,
             "severity": args.get("severity") or None,
             "target": args.get("target") or None,
@@ -611,6 +629,7 @@ def create_app(auth: Any = None) -> Flask:
             "confidence": args.get("confidence") or None,
             "tag": args.get("tag") or None,
             "assignee": args.get("assignee") or None,
+            "run_id": run_id,
         }
         try:
             findings = load_findings(**filters, limit=limit, offset=offset)
@@ -635,6 +654,9 @@ def create_app(auth: Any = None) -> Flask:
         """Aggregate finding counts (severity/status/module/confidence)."""
         from ..core.findings import summarize_findings
 
+        run_id, run_error = _parse_run_id(request.args.get("run_id"))
+        if run_error:
+            return jsonify({"api": API_VERSION, "error": run_error}), 400
         try:
             summary = summarize_findings(
                 module=request.args.get("module") or None,
@@ -645,6 +667,7 @@ def create_app(auth: Any = None) -> Flask:
                 confidence=request.args.get("confidence") or None,
                 tag=request.args.get("tag") or None,
                 assignee=request.args.get("assignee") or None,
+                run_id=run_id,
             )
         except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
             return (
@@ -688,6 +711,9 @@ def create_app(auth: Any = None) -> Flask:
             "false",
             "no",
         )
+        run_id, run_error = _parse_run_id(args.get("run_id"))
+        if run_error:
+            return jsonify({"api": API_VERSION, "error": run_error}), 400
         try:
             findings = load_findings(
                 module=args.get("module") or None,
@@ -698,6 +724,7 @@ def create_app(auth: Any = None) -> Flask:
                 confidence=args.get("confidence") or None,
                 tag=args.get("tag") or None,
                 assignee=args.get("assignee") or None,
+                run_id=run_id,
                 limit=limit or None,
             )
             if not include_triaged:
@@ -722,6 +749,102 @@ def create_app(auth: Any = None) -> Flask:
             body,
             mimetype=mimetype,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/v1/runs")
+    def api_v1_runs() -> Any:
+        """List the generic run ledger (newest first, filterable)."""
+        from ..core.runs import RUN_STATUSES, count_runs, list_runs
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "50"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit and offset must be integers"}),
+                400,
+            )
+        limit = max(0, min(limit, 500))
+        offset = max(0, offset)
+        status = args.get("status") or None
+        if status and status not in RUN_STATUSES:
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": (
+                            f"unknown run status {status!r} "
+                            f"(expected one of {', '.join(RUN_STATUSES)})"
+                        ),
+                    }
+                ),
+                400,
+            )
+        filters = {
+            "module": args.get("module") or None,
+            "target": args.get("target") or None,
+            "status": status,
+        }
+        try:
+            runs = list_runs(**filters, limit=limit, offset=offset)
+            total = count_runs(**filters)
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        response = jsonify(
+            {
+                "api": API_VERSION,
+                "count": len(runs),
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "runs": runs,
+            }
+        )
+        response.headers["X-Total-Count"] = str(total)
+        return response
+
+    @app.get("/api/v1/runs/<int:run_id>")
+    def api_v1_run(run_id: int) -> Any:
+        """One run with its metadata and the findings it produced."""
+        from ..core.findings import count_findings, load_findings
+        from ..core.runs import get_run
+
+        run = get_run(run_id)
+        if run is None:
+            return jsonify({"api": API_VERSION, "error": "no such run"}), 404
+        args = request.args
+        try:
+            limit = int(args.get("limit", "200"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit and offset must be integers"}),
+                400,
+            )
+        limit = max(0, min(limit, 1000))
+        offset = max(0, offset)
+        try:
+            findings = load_findings(run_id=run_id, limit=limit, offset=offset)
+            total = count_findings(run_id=run_id)
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "run": run,
+                "count": len(findings),
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "findings": [finding.to_dict() for finding in findings],
+            }
         )
 
     @app.get("/api/v1/findings/<finding_id>")
@@ -969,15 +1092,17 @@ def create_app(auth: Any = None) -> Flask:
             limit, offset = 25, 0
         limit = max(1, min(limit, 200))
         offset = max(0, offset)
-        filters = {
+        run_id, run_error = _parse_run_id(args.get("run_id"))
+        filters: dict[str, Any] = {
             "severity": args.get("severity") or None,
             "status": args.get("status") or None,
             "module": args.get("module") or None,
             "target": args.get("target") or None,
             "tag": args.get("tag") or None,
             "assignee": args.get("assignee") or None,
+            "run_id": run_id,
         }
-        page_error = ""
+        page_error = run_error or ""
         try:
             findings = load_findings(**filters, limit=limit, offset=offset)
             total = count_findings(**filters)
@@ -1039,6 +1164,87 @@ def create_app(auth: Any = None) -> Flask:
             history=_triage_history(finding_id, 50),
             statuses=STATUSES,
             can_triage=_role() in (None, "admin", "operator"),
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+        )
+
+    @app.get("/runs")
+    def runs_page() -> Any:
+        """Browser view of the generic run ledger (read-only)."""
+        from ..core.runs import RUN_STATUSES, count_runs, list_runs
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "25"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            limit, offset = 25, 0
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        status = args.get("status") or None
+        page_error = ""
+        if status and status not in RUN_STATUSES:
+            page_error = f"unknown run status {status!r}"
+            status = None
+        filters = {
+            "module": args.get("module") or None,
+            "target": args.get("target") or None,
+            "status": status,
+        }
+        try:
+            runs = list_runs(**filters, limit=limit, offset=offset)
+            total = count_runs(**filters)
+        except Exception as exc:  # noqa: BLE001 - render the page with an error
+            runs, total = [], 0
+            page_error = f"{type(exc).__name__}: {exc}"
+        query: dict[str, Any] = {
+            key: value for key, value in filters.items() if value
+        }
+        query["limit"] = limit
+        return render_template(
+            "runs.html",
+            runs=runs,
+            total=total,
+            offset=offset,
+            limit=limit,
+            filters=filters,
+            query=query,
+            statuses=RUN_STATUSES,
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+            prev_offset=max(0, offset - limit),
+            next_offset=offset + limit,
+            has_prev=offset > 0,
+            has_next=offset + limit < total,
+            page_error=page_error,
+        )
+
+    @app.get("/runs/<int:run_id>")
+    def run_detail(run_id: int) -> Any:
+        """One run with its metadata and produced findings."""
+        from ..core.findings import count_findings, load_findings
+        from ..core.runs import get_run
+
+        run = get_run(run_id)
+        if run is None:
+            return (
+                render_template(
+                    "not_found.html",
+                    message="No run with that id.",
+                    auth_role=_role(),
+                    auth_user=getattr(g, "sx_username", None) if auth else None,
+                ),
+                404,
+            )
+        findings = load_findings(run_id=run_id, limit=200)
+        total = count_findings(run_id=run_id)
+        return render_template(
+            "run_detail.html",
+            run=run,
+            findings=[finding.to_dict() for finding in findings],
+            total=total,
             can_audit=_can_audit(),
             auth_role=_role(),
             auth_user=getattr(g, "sx_username", None) if auth else None,

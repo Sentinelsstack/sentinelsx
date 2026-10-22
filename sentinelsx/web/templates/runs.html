@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Runs</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">runs</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab active" href="{{ url_for('runs_page') }}">runs</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  {% if page_error %}
+  <div class="panel"><p class="warn">Could not query runs: {{ page_error }}</p></div>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Run history</h2>
+    <p class="muted">Every module that persisted findings records a run, including clean runs with zero findings. Use a run id to filter the findings table.</p>
+    <form class="findings-toolbar" method="get" action="{{ url_for('runs_page') }}">
+      <div class="field">
+        <label for="r-module">module</label>
+        <input id="r-module" type="text" name="module" value="{{ filters.module or '' }}" placeholder="scan, webapp, recon&hellip;">
+      </div>
+      <div class="field">
+        <label for="r-target">target</label>
+        <input id="r-target" type="text" name="target" value="{{ filters.target or '' }}" placeholder="host or URL prefix">
+      </div>
+      <div class="field">
+        <label for="r-status">status</label>
+        <select id="r-status" name="status">
+          <option value="">any</option>
+          {% for value in statuses %}
+          <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button class="run-btn" type="submit">filter</button>
+      <a class="mini" href="{{ url_for('runs_page') }}">reset</a>
+    </form>
+    <p class="muted">
+      {{ total }} run(s) match &mdash;
+      {% if runs %}showing {{ offset + 1 }}&ndash;{{ offset + runs|length }}{% else %}nothing to show{% endif %}.
+    </p>
+  </section>
+
+  <section class="panel">
+    {% if runs %}
+    <table class="finding-table">
+      <thead>
+        <tr>
+          <th>id</th>
+          <th>module</th>
+          <th>target</th>
+          <th>status</th>
+          <th>started</th>
+          <th>finished</th>
+          <th>findings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td class="mono"><a class="finding-link" href="{{ url_for('run_detail', run_id=run.id) }}">#{{ run.id }}</a></td>
+          <td>{{ run.module }}</td>
+          <td class="mono">{{ run.target or '&mdash;'|safe }}</td>
+          <td><span class="badge">{{ run.status }}</span></td>
+          <td class="mono">{{ (run.started_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td class="mono">{{ (run.finished_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td>
+            {% if run.finding_count %}
+            <a class="finding-link" href="{{ url_for('findings_page', run_id=run.id) }}">{{ run.finding_count }}</a>
+            {% else %}0{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="pager">
+      {% if has_prev %}<a class="tab" href="{{ url_for('runs_page', offset=prev_offset, **query) }}">&larr; newer</a>{% endif %}
+      {% if has_next %}<a class="tab" href="{{ url_for('runs_page', offset=next_offset, **query) }}">older &rarr;</a>{% endif %}
+    </div>
+    {% else %}
+    <p class="muted">No runs recorded yet. <code>sentinelsx scan</code> records one automatically; other modules record when run with <code>--save</code>.</p>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

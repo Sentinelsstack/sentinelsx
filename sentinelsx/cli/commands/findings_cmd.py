@@ -58,6 +58,9 @@ def add_parser(subparsers) -> None:
     )
     parser.add_argument("--tag", help="only findings carrying this tag")
     parser.add_argument(
+        "--run", type=int, metavar="ID", help="only findings from this run (see `sentinelsx runs`)"
+    )
+    parser.add_argument(
         "--assignee", help="only findings assigned to this operator (exact)"
     )
     parser.add_argument(
@@ -123,6 +126,7 @@ def _triage(args) -> int:
                 target=args.target,
                 category=args.category,
                 assignee=getattr(args, "assignee", None),
+                run_id=getattr(args, "run", None),
                 limit=None,
             )
         except Exception as exc:  # noqa: BLE001
@@ -188,6 +192,7 @@ def run(args) -> int:
             target=args.target,
             category=args.category,
             assignee=getattr(args, "assignee", None),
+            run_id=getattr(args, "run", None),
             limit=max(0, int(args.limit)),
         )
     except Exception as exc:  # noqa: BLE001 - surface DB errors

@@ -13,7 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .findings import Finding, load_runs
+from .findings import Finding, load_findings, load_runs
+from .runs import recent_runs
 
 
 @dataclass
@@ -51,13 +52,24 @@ def diff_target(
 
     Args:
         target: Exact scan target as persisted in the ``findings`` table.
-        module: Producing module family (only scan runs carry run ids today).
+        module: Producing module family; every module that persists findings
+            records a run id (schema v7).
 
     Returns:
         A :class:`DiffResult`; with fewer than two runs the baseline is empty
         and everything current counts as *added* (a first-scan baseline).
     """
-    runs = load_runs(target, module=module, limit=2)
+    # Prefer the run ledger: it includes clean runs (zero findings), which must
+    # become the new baseline. Fall back to findings-derived runs for databases
+    # (or tests) where no run row was recorded.
+    ledger = recent_runs(module, target, limit=2)
+    if ledger:
+        runs = [
+            (entry["id"], load_findings(run_id=entry["id"]))
+            for entry in ledger
+        ]
+    else:
+        runs = load_runs(target, module=module, limit=2)
     result = DiffResult(target=target)
     if not runs:
         return result

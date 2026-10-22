@@ -11,8 +11,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from ...core.database import Scan, Target, get_session, init_db
+from ...core.database import Scan, Target, _utcnow, get_session, init_db
 from ...core.finding_map import results_to_findings
+from ...core.runs import parse_timestamp
 from .native_scanner import _fingerprint_os, _grab_banner, _infer_services
 from .native_scanner import scan as _raw_scan
 from .results_parser import ScanResult, parse, to_dict
@@ -289,11 +290,19 @@ class NetworkScanner:
                 session.add(target)
                 session.flush()
 
+            options: dict[str, Any] = {"scan_type": result.scan_type}
+            for key in ("timing", "version_detect", "os_fingerprint"):
+                if raw.get(key) is not None:
+                    options[key] = raw[key]
             scan_row = Scan(
                 target_id=target.id,
+                module="scan",
+                target=result.target,
                 scan_type=result.scan_type,
-                options="{}",
+                options=_json(options),
                 status="finished",
+                started_at=parse_timestamp(raw.get("started_at")) or _utcnow(),
+                finished_at=parse_timestamp(raw.get("finished_at")) or _utcnow(),
                 raw_result=_json(raw),
                 created_by=None,
             )

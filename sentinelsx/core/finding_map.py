@@ -21,6 +21,7 @@ from .findings import (
     SEVERITIES,
     SEVERITY_RANK,
     Finding,
+    last_persistence_error,
     normalise_severity,
     save_findings,
 )
@@ -484,16 +485,60 @@ def last_mapping_error() -> str | None:
     return _LAST_ERROR
 
 
-def persist_results(module: str, result: dict[str, Any], persist: bool = True) -> int:
+def persist_results(
+    module: str,
+    result: dict[str, Any],
+    persist: bool = True,
+    *,
+    target: str | None = None,
+    options: dict[str, Any] | None = None,
+) -> int:
     """Map + persist findings for *result*. Returns the stored count.
+
+    Every call records one run row (schema v7), including clean runs with no
+    findings, and binds the written findings through ``run_id``.  ``target``
+    overrides the target advertised by *result*; *options* is stored as run
+    metadata (never secret material).
 
     ``0`` means "nothing to store", ``-1`` means "the write failed" (see
     :func:`sentinelsx.core.findings.last_persistence_error`).
     """
     if not persist:
         return 0
+    from .runs import finish_run, record_run
+
     findings = results_to_findings(module, result)
-    return save_findings(findings)
+    mapping_error = last_mapping_error()
+    resolved_target = str(
+        target or result.get("target") or result.get("host") or ""
+    )
+    try:
+        run_id = record_run(
+            module=module,
+            target=resolved_target,
+            status="running",
+            options=options,
+        )
+    except Exception:  # noqa: BLE001 - keep the best-effort persistence contract
+        # The ledger is optional metadata: if it cannot be written, still try
+        # to store the findings without a run id (the old behaviour).
+        return save_findings(findings)
+
+    saved = save_findings(findings, run_id=run_id)
+    try:
+        if saved < 0:
+            finish_run(
+                run_id,
+                status="failed",
+                error=last_persistence_error() or "finding write failed",
+            )
+        elif mapping_error:
+            finish_run(run_id, status="failed", error=mapping_error)
+        else:
+            finish_run(run_id, status="finished")
+    except Exception:  # noqa: BLE001 - never fail the caller on metadata
+        pass
+    return saved
 
 
 __all__ = [

@@ -78,7 +78,10 @@ def run(args) -> int:
     if getattr(args, "save", False) and args.action == "assess":
         from ...core.finding_map import persist_results
 
-        saved = persist_results("defensive", result)
+        run_target = str(scan.get("target") or "") if isinstance(scan, dict) else ""
+        saved = persist_results(
+            "defensive", result, target=run_target, options={"action": args.action}
+        )
         if saved < 0:
             from ...core.findings import last_persistence_error
 
