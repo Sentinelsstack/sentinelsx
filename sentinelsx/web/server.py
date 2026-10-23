@@ -1522,6 +1522,59 @@ def create_app(auth: Any = None) -> Flask:
             }
         )
 
+    @app.get("/api/v1/targets/drift")
+    def api_v1_targets_drift() -> Any:
+        """Portfolio-wide new/resolved finding drift (viewer-readable)."""
+        from ..core.coverage import portfolio_drift
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "100"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit must be an integer"}),
+                400,
+            )
+        if limit < 1:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit must be at least 1"}),
+                400,
+            )
+        include_retired = str(args.get("include_retired", "")).lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        include_unchanged = str(args.get("include_unchanged", "")).lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        try:
+            drift = portfolio_drift(
+                include_retired=include_retired,
+                include_unchanged=include_unchanged,
+                limit=limit,
+            )
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                ),
+                500,
+            )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "generated_at": drift["generated_at"],
+                "summary": drift["summary"],
+                "targets": drift["targets"],
+            }
+        )
+
     @app.patch("/api/v1/targets/<int:target_id>")
     def api_v1_target_update(target_id: int) -> Any:
         """Update inventory metadata (operator/admin)."""
@@ -2077,11 +2130,18 @@ def create_app(auth: Any = None) -> Flask:
             summary: dict[str, Any] | None = inventory_summary()
         except Exception:  # noqa: BLE001 - coverage is optional on this page
             summary = None
+        try:
+            from ..core.coverage import portfolio_drift
+
+            drift: dict[str, Any] | None = portfolio_drift(limit=10)
+        except Exception:  # noqa: BLE001 - drift is optional on this page
+            drift = None
         return render_template(
             "targets.html",
             targets=targets,
             total=total,
             summary=summary,
+            drift=drift,
             offset=offset,
             limit=limit,
             filters=filters,

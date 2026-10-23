@@ -15,6 +15,7 @@ import os
 
 from ...core.coverage import (
     inventory_summary,
+    portfolio_drift,
     stale_targets,
     target_changes,
     target_trend,
@@ -128,6 +129,29 @@ def add_parser(subparsers) -> None:
     changes.add_argument("--json", action="store_true")
     changes.set_defaults(func=run, targets_action="changes")
 
+    drift = action.add_parser(
+        "drift", help="assets whose latest runs introduced or resolved findings"
+    )
+    drift.add_argument(
+        "--include-retired",
+        action="store_true",
+        help="include retired assets",
+    )
+    drift.add_argument(
+        "--include-unchanged",
+        action="store_true",
+        help="also list scanned assets with no changes",
+    )
+    drift.add_argument(
+        "--limit",
+        type=int,
+        default=100,
+        metavar="N",
+        help="cap the table at N assets (default 100, max 500)",
+    )
+    drift.add_argument("--json", action="store_true")
+    drift.set_defaults(func=run, targets_action="drift")
+
     show = action.add_parser("show", help="show one inventory row")
     selector = show.add_mutually_exclusive_group(required=True)
     selector.add_argument("--id", type=int, dest="target_id", help="row id")
@@ -206,6 +230,7 @@ def run(args) -> int:
         "stale": _stale,
         "trend": _trend,
         "changes": _changes,
+        "drift": _drift,
         "show": _show,
         "add": _add,
         "update": _update,
@@ -529,6 +554,61 @@ def _changes(args) -> int:
         console.print(
             f"[dim]lists capped at {max(1, min(int(args.limit), 500))} "
             "entry/entries; --json keeps the full totals[/dim]"
+        )
+    return 0
+
+
+def _drift(args) -> int:
+    try:
+        data = portfolio_drift(
+            include_retired=bool(args.include_retired),
+            include_unchanged=bool(args.include_unchanged),
+            limit=int(args.limit),
+        )
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(f"could not build the drift overview: {exc}")
+        return 1
+
+    if args.json:
+        print_json(data)
+        return 0
+
+    summary = data["summary"]
+    section("Portfolio drift")
+    if not data["targets"]:
+        console.print("[dim]no asset changed between its two latest runs[/dim]")
+        return 0
+    print_table(
+        ["Host", "Criticality", "New", "Resolved", "Net", "New C/H"],
+        [
+            (
+                row["host"],
+                (row["criticality"] or "-").upper(),
+                row["new"],
+                row["resolved"],
+                f"{row['net']:+d}",
+                f"{row['new_by_severity']['critical']}/"
+                f"{row['new_by_severity']['high']}",
+            )
+            for row in data["targets"]
+        ],
+        title=(
+            f"{len(data['targets'])} asset(s) compared"
+            if args.include_unchanged
+            else f"{len(data['targets'])} asset(s) with changes"
+        ),
+    )
+    baseline = summary["baseline_assets"]
+    console.print(
+        f"[bold]{summary['assets_changed']}[/bold] of "
+        f"{summary['assets_with_runs']} scanned asset(s) changed "
+        f"· new {summary['new']}, resolved {summary['resolved']}"
+        + (f" · {baseline} baseline" if baseline else "")
+    )
+    if summary["truncated"]:
+        console.print(
+            f"[dim]table capped at {max(1, min(int(args.limit), 500))} "
+            "asset(s); --json keeps the whole-portfolio totals[/dim]"
         )
     return 0
 

@@ -14,6 +14,9 @@ This module answers the follow-up questions:
   prefix matching.  :func:`target_trend` turns the run ledger into a
   chronological series with new/resolved finding counts, and
   :func:`target_changes` names the findings behind the latest change.
+* **What changed across the estate?** - :func:`portfolio_drift` runs the
+  per-asset comparison across the inventory and ranks the assets with the most
+  urgent new findings.
 
 Risk scores are deliberately simple and documented so they can be compared
 between reports: open findings are weighted by severity (critical 10, high 5,
@@ -470,22 +473,22 @@ def _severity_sort_key(finding: Any) -> tuple[int, str]:
     return (-SEVERITY_RANK.get(str(finding.severity), 0), str(finding.title))
 
 
-def target_changes(
-    target_id: int,
+def _severity_counts(items: list[Any]) -> dict[str, int]:
+    counts = {severity: 0 for severity in SEVERITIES}
+    for finding in items:
+        severity = str(finding.severity)
+        if severity in counts:
+            counts[severity] += 1
+    return counts
+
+
+def _changes_for_target(
+    target: dict[str, Any],
     *,
     limit: int = 100,
-) -> dict[str, Any] | None:
-    """Return named new/resolved findings between the two latest runs.
-
-    The comparison uses finding fingerprints, so a run that re-observes an
-    issue contributes it to ``unchanged``.  When only one run exists the
-    newest run is a baseline and all of its findings are reported as new.
-    Lists are sorted severity-first and capped at *limit* each; the summary
-    keeps the full totals.  Missing ids return ``None``.
-    """
-    target = get_target(int(target_id))
-    if target is None:
-        return None
+    build_lists: bool = True,
+) -> dict[str, Any]:
+    """Build the change feed for an already-loaded inventory row."""
     host = str(target["host"])
     cap = max(1, min(int(limit), 500))
     runs = list_runs(target=host, limit=2, exact_target=True)
@@ -516,8 +519,9 @@ def target_changes(
         for key, finding in previous_map.items()
         if key not in current_map
     ]
-    new_items.sort(key=_severity_sort_key)
-    resolved_items.sort(key=_severity_sort_key)
+    if build_lists:
+        new_items.sort(key=_severity_sort_key)
+        resolved_items.sort(key=_severity_sort_key)
 
     return {
         "target": target,
@@ -528,10 +532,139 @@ def target_changes(
             "new": len(new_items),
             "resolved": len(resolved_items),
             "unchanged": len(set(current_map) & set(previous_map)),
+            "net": len(new_items) - len(resolved_items),
+            "new_by_severity": _severity_counts(new_items),
+            "resolved_by_severity": _severity_counts(resolved_items),
             "truncated": len(new_items) > cap or len(resolved_items) > cap,
         },
-        "new": [_finding_summary(f) for f in new_items[:cap]],
-        "resolved": [_finding_summary(f) for f in resolved_items[:cap]],
+        "new": [_finding_summary(f) for f in new_items[:cap]] if build_lists else [],
+        "resolved": (
+            [_finding_summary(f) for f in resolved_items[:cap]] if build_lists else []
+        ),
+    }
+
+
+def target_changes(
+    target_id: int,
+    *,
+    limit: int = 100,
+) -> dict[str, Any] | None:
+    """Return named new/resolved findings between the two latest runs.
+
+    The comparison uses finding fingerprints, so a run that re-observes an
+    issue contributes it to ``unchanged``.  When only one run exists the
+    newest run is a baseline and all of its findings are reported as new.
+    Lists are sorted severity-first and capped at *limit* each; the summary
+    keeps the full totals and a per-severity breakdown.  Missing ids return
+    ``None``.
+    """
+    target = get_target(int(target_id))
+    if target is None:
+        return None
+    return _changes_for_target(target, limit=limit)
+
+
+def portfolio_drift(
+    *,
+    include_retired: bool = False,
+    include_unchanged: bool = False,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Rank assets by the findings that changed between their latest runs.
+
+    Every non-retired asset with at least one run is compared against its
+    previous run, reusing the exact-host rule of :func:`target_changes`.  By
+    default only assets with new or resolved findings are listed; pass
+    *include_unchanged* to audit every scanned asset.  Rows are ranked by new
+    criticals, new highs, total new, current risk and host.  The list is capped
+    at *limit* (maximum 500) while the summary keeps the whole-portfolio totals.
+    """
+    cap = max(1, min(int(limit), 500))
+    rows = list_targets(limit=100000)
+    considered = 0
+    assets_with_runs = 0
+    assets_changed = 0
+    baseline_assets = 0
+    total_new = 0
+    total_resolved = 0
+    total_unchanged = 0
+    new_by_severity = {severity: 0 for severity in SEVERITIES}
+    listed: list[dict[str, Any]] = []
+
+    for row in rows:
+        if row["status"] == "retired" and not include_retired:
+            continue
+        considered += 1
+        changes = _changes_for_target(row, build_lists=False)
+        if changes["to_run"] is None:
+            continue
+        assets_with_runs += 1
+        summary = changes["summary"]
+        if summary["baseline"]:
+            baseline_assets += 1
+        new_count = int(summary["new"])
+        resolved_count = int(summary["resolved"])
+        total_new += new_count
+        total_resolved += resolved_count
+        total_unchanged += int(summary["unchanged"])
+        for severity, count in summary["new_by_severity"].items():
+            new_by_severity[severity] += int(count)
+
+        changed = bool(new_count or resolved_count)
+        if changed:
+            assets_changed += 1
+        if not changed and not include_unchanged:
+            continue
+        listed.append(
+            {
+                "id": row["id"],
+                "host": row["host"],
+                "name": row["name"],
+                "status": row["status"],
+                "criticality": row["criticality"],
+                "owner": row["owner"],
+                "from_run": changes["from_run"],
+                "to_run": changes["to_run"],
+                "last_run_at": row["stats"]["runs"]["last_run_at"],
+                "risk_score": risk_score(
+                    row["stats"]["findings"]["open_by_severity"], row["criticality"]
+                ),
+                "baseline": summary["baseline"],
+                "new": new_count,
+                "resolved": resolved_count,
+                "unchanged": int(summary["unchanged"]),
+                "net": int(summary["net"]),
+                "new_by_severity": summary["new_by_severity"],
+                "resolved_by_severity": summary["resolved_by_severity"],
+            }
+        )
+
+    listed.sort(
+        key=lambda item: (
+            -int(item["new_by_severity"].get("critical", 0)),
+            -int(item["new_by_severity"].get("high", 0)),
+            -int(item["new"]),
+            -int(item["risk_score"]),
+            str(item["host"]),
+        )
+    )
+
+    return {
+        "generated_at": _now_iso(),
+        "summary": {
+            "targets_considered": considered,
+            "assets_with_runs": assets_with_runs,
+            "assets_changed": assets_changed,
+            "baseline_assets": baseline_assets,
+            "new": total_new,
+            "resolved": total_resolved,
+            "unchanged": total_unchanged,
+            "new_by_severity": new_by_severity,
+            "truncated": len(listed) > cap,
+            "include_retired": bool(include_retired),
+            "include_unchanged": bool(include_unchanged),
+        },
+        "targets": listed[:cap],
     }
 
 
@@ -579,6 +712,7 @@ __all__ = [
     "days_since",
     "freshness_bucket",
     "inventory_summary",
+    "portfolio_drift",
     "risk_score",
     "stale_targets",
     "target_changes",

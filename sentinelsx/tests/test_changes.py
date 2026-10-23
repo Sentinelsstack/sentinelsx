@@ -116,6 +116,21 @@ def test_target_changes_names_new_and_resolved_findings(db_url) -> None:
         "new": 2,
         "resolved": 1,
         "unchanged": 1,
+        "net": 1,
+        "new_by_severity": {
+            "info": 0,
+            "low": 1,
+            "medium": 0,
+            "high": 0,
+            "critical": 1,
+        },
+        "resolved_by_severity": {
+            "info": 0,
+            "low": 0,
+            "medium": 0,
+            "high": 0,
+            "critical": 1,
+        },
         "truncated": False,
     }
     assert [item["title"] for item in changes["new"]] == [

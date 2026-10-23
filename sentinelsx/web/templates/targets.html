@@ -81,6 +81,50 @@
   </section>
   {% endif %}
 
+  {% if drift %}
+  <section class="panel">
+    <h2>Portfolio drift</h2>
+    {% if drift.targets %}
+    <p class="muted">
+      <b>{{ drift.summary.assets_changed }}</b> of
+      <b>{{ drift.summary.assets_with_runs }}</b> scanned asset(s) changed between
+      their two latest runs &middot;
+      new <b>{{ drift.summary.new }}</b>
+      &middot; resolved <b>{{ drift.summary.resolved }}</b>
+      {% if drift.summary.baseline_assets %}&middot; <b>{{ drift.summary.baseline_assets }}</b> baseline{% endif %}
+      &middot; <a class="finding-link" href="{{ url_for('api_v1_targets_drift') }}">api</a>
+    </p>
+    <table class="finding-table">
+      <thead>
+        <tr><th>host</th><th>criticality</th><th>new</th><th>resolved</th><th>net</th><th>new C/H</th><th>last run</th></tr>
+      </thead>
+      <tbody>
+        {% for row in drift.targets %}
+        <tr>
+          <td class="mono">
+            <a class="finding-link" href="{{ url_for('target_detail_page', target_id=row.id) }}">{{ row.host }}</a>
+            {% if row.baseline %}<br><span class="badge">baseline</span>{% endif %}
+          </td>
+          <td><span class="badge">{{ row.criticality }}</span></td>
+          <td>{{ row.new }}</td>
+          <td>{{ row.resolved }}</td>
+          <td>{{ '%+d'|format(row.net) }}</td>
+          <td>{{ row.new_by_severity.critical }}/{{ row.new_by_severity.high }}</td>
+          <td class="mono">{{ (row.last_run_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if drift.summary.truncated %}
+    <p><small>Showing the top {{ drift.targets|length }} asset(s); the API keeps the
+    whole-portfolio totals.</small></p>
+    {% endif %}
+    {% else %}
+    <p class="muted">No asset changed between its two latest runs.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section class="panel">
     <h2>Inventory</h2>
     {% if summary %}
