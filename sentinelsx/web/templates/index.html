@@ -32,7 +32,7 @@
   {% endif %}
 </header>
 
-<main id="main" tabindex="-1">
+<main id="main">
   <section class="panel hidden" id="intro">
     <h2>Welcome</h2>
     <p>Pick a module tab above. Every action runs the real SentinelsX CLI
@@ -46,28 +46,29 @@
     <h2>{{ name }}</h2>
     <form class="tool-form" data-cmd="{{ name }}">
       {% for f in fields %}
+      {% set field_id = name ~ '-' ~ (f.flag | replace('--', '')) %}
       <div class="field kind-{{ f.kind }}">
-        <label>{{ f.label }}</label>
+        <label for="{{ field_id }}">{{ f.label }}</label>
         {% if f.kind == "bool" %}
-          <input type="checkbox" data-flag="{{ f.flag }}">
+          <input id="{{ field_id }}" type="checkbox" data-flag="{{ f.flag }}">
         {% elif f.kind == "select" %}
-          <select data-flag="{{ f.flag }}">
+          <select id="{{ field_id }}" data-flag="{{ f.flag }}">
             {% for opt in f.options %}
             <option value="{{ opt }}" {% if f.default == opt %}selected{% endif %}>{{ opt }}</option>
             {% endfor %}
           </select>
         {% elif f.kind == "textarea" %}
-          <textarea rows="3" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}"></textarea>
+          <textarea id="{{ field_id }}" rows="3" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}"></textarea>
         {% elif f.kind == "number" %}
-          <input type="number" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
+          <input id="{{ field_id }}" type="number" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
         {% else %}
-          <input type="text" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
+          <input id="{{ field_id }}" type="text" data-flag="{{ f.flag }}" placeholder="{{ f.placeholder or '' }}">
         {% endif %}
       </div>
       {% endfor %}
       <div class="field kind-text">
-        <label>Extra CLI args (optional)</label>
-        <input type="text" class="extra-args" placeholder="--verbose --json ...">
+        <label for="{{ name }}-extra-args">Extra CLI args (optional)</label>
+        <input id="{{ name }}-extra-args" type="text" class="extra-args" placeholder="--verbose --json ...">
       </div>
       <button type="submit" class="run-btn">Run {{ name }}</button>
       <button type="button" class="bg-btn" data-cmd="{{ name }}">Background run</button>
@@ -93,8 +94,8 @@
         <span id="sel-status" class="muted">checking&hellip;</span>
       </div>
       <div class="handler-bind">
-        <input type="text" id="sel-bind-host" placeholder="bind shell host">
-        <input type="number" id="sel-bind-port" placeholder="port">
+        <input type="text" id="sel-bind-host" aria-label="Bind shell host" placeholder="bind shell host">
+        <input type="number" id="sel-bind-port" aria-label="Bind shell port" placeholder="port">
         <button id="sel-bind" type="button">Connect bind session</button>
       </div>
     </div>
@@ -104,9 +105,9 @@
     </div>
     <div class="handler-interact">
       <h3>Interact</h3>
-      <input type="number" id="sel-cmd-id" placeholder="session id" style="max-width:9rem">
-      <input type="text" id="sel-cmd" placeholder="command, e.g. id">
-      <input type="number" id="sel-cmd-timeout" placeholder="timeout (s)" value="5" style="max-width:7rem">
+      <input type="number" id="sel-cmd-id" aria-label="Session id" placeholder="session id" style="max-width:9rem">
+      <input type="text" id="sel-cmd" aria-label="Command to run on the session" placeholder="command, e.g. id">
+      <input type="number" id="sel-cmd-timeout" aria-label="Command timeout in seconds" placeholder="timeout (s)" value="5" style="max-width:7rem">
       <button id="sel-run" type="button">Run on session</button>
       <button id="sel-close" type="button">Close session</button>
     </div>

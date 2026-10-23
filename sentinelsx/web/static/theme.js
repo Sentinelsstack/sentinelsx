@@ -171,9 +171,31 @@
 
   apply();
 
+  // Skip links put focus on <main> only when activated. Keeping a static
+  // tabindex="-1" on <main> makes it focusable outside the tab order (which
+  // accessibility auditors flag); adding it on demand preserves reliability.
+  function enableSkipLinks() {
+    const links = document.querySelectorAll(".skip-link");
+    Array.prototype.forEach.call(links, function (link) {
+      link.addEventListener("click", function (event) {
+        const target = document.querySelector(link.getAttribute("href"));
+        if (!target) return;
+        event.preventDefault();
+        target.setAttribute("tabindex", "-1");
+        target.focus();
+        target.addEventListener(
+          "blur",
+          function () {
+            target.removeAttribute("tabindex");
+          },
+          { once: true }
+        );
+      });
+    });
+  }
+
   function build() {
     if (document.getElementById("sx-theme-panel")) return;
-
     const options = THEMES.map(function (name) {
       return (
         '<button type="button" class="theme-option" role="radio" ' +
@@ -356,9 +378,14 @@
     sync();
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", build, { once: true });
-  } else {
+  function init() {
+    enableSkipLinks();
     build();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init, { once: true });
+  } else {
+    init();
   }
 })();

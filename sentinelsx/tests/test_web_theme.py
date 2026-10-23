@@ -105,6 +105,10 @@ def test_theme_script_uses_accessible_widget_patterns(client) -> None:
     # readable accent derivation keeps tinted text at 4.5:1
     assert "readableAccent" in body
     assert "4.5" in body
+    # skip-link target is focusable only while the link is used
+    assert "enableSkipLinks" in body
+    assert 'setAttribute("tabindex", "-1")' in body
+    assert 'removeAttribute("tabindex")' in body
 
 
 def test_theme_stylesheet_defines_schemes(client) -> None:
@@ -247,3 +251,35 @@ def test_every_template_has_accessible_navigation() -> None:
         assert 'class="skip-link" href="#main"' in text, template.name
         assert 'id="main"' in text, template.name
         assert 'aria-label="Primary"' in text, template.name
+        # a permanent tabindex="-1" is focusable outside the tab order; it is
+        # applied on demand by theme.js when the skip link is activated
+        assert '<main id="main" tabindex' not in text, template.name
+
+
+def test_console_controls_have_accessible_names(client) -> None:
+    html = client.get("/").get_data(as_text=True)
+
+    # no orphan labels on the console (every label is associated)
+    assert not re.search(r"<label(?![^>]*\bfor=)[^>]*>", html)
+
+    for tag in re.findall(r"<(?:input|select|textarea)\b[^>]*>", html):
+        if re.search(r"\baria-label=", tag):
+            continue
+        match = re.search(r'\bid="([^"]+)"', tag)
+        assert match, f"control has neither id nor aria-label: {tag}"
+        assert f'for="{match.group(1)}"' in html, f"control has no label: {tag}"
+
+    # the five recon checkboxes ANDI flagged are now label-associated
+    for flag in ("passive", "active", "dns", "whois", "zone-transfer"):
+        assert f'<label for="recon-{flag}">' in html
+        assert f'id="recon-{flag}"' in html
+
+
+def test_checkbox_targets_are_at_least_24px(client) -> None:
+    css = client.get("/static/style.css").get_data(as_text=True)
+    block = re.search(r'input\[type="checkbox"\]\s*\{([^}]*)\}', css)
+    assert block
+    rules = block.group(1)
+    assert "width: 24px" in rules
+    assert "height: 24px" in rules
+    assert "accent-color: var(--accent)" in rules

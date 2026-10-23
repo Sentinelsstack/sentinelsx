@@ -31,7 +31,7 @@
   {% endif %}
 </header>
 
-<main id="main" tabindex="-1" class="wide">
+<main id="main" class="wide">
   {% if page_error %}
   <div class="panel"><p class="warn">Could not query targets: {{ page_error }}</p></div>
   {% endif %}
@@ -201,7 +201,7 @@
           <td><span class="badge">{{ row.criticality }}</span></td>
           <td>
             {% if can_manage %}
-            <select class="mini" data-target-status="{{ row.id }}">
+            <select class="mini" data-target-status="{{ row.id }}" aria-label="Status for {{ row.host }}">
               {% for value in statuses %}
               <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ value }}</option>
               {% endfor %}
