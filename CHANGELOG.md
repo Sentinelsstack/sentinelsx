@@ -115,6 +115,13 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Interface color selection**: every web console page now has a floating
+  **Appearance** panel that switches between six color schemes (`auto` follows
+  the system preference, plus GitHub Dark, Midnight, Ocean, Light and High
+  contrast) and lets the user pick a custom accent color. The choice is stored
+  per browser in `localStorage` (`sx_theme`, `sx_accent`), applied before first
+  paint, and never sent to the server; severity badges, chips, links and hover
+  states follow the selected scheme through CSS custom properties.
 - **Portfolio drift overview**: `sentinelsx targets drift [--include-retired]
   [--include-unchanged] [--limit 100]` compares every non-retired asset's two
   latest runs and ranks the estate by new criticals, new highs, total new

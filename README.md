@@ -123,6 +123,11 @@ as it streams and shows progress, exit codes and cancellations
 `127.0.0.1` only and executes security tooling without authentication;
 never expose it to untrusted networks.
 
+The **Appearance** button in the bottom-right corner of every page switches the
+interface between six color schemes (auto/system, GitHub Dark, Midnight, Ocean,
+Light, High contrast) and lets you pick a custom accent color. The choice is
+stored in your browser (`localStorage`) and never sent to the server.
+
 ## Development
 
 ```bash

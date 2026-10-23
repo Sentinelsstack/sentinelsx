@@ -823,6 +823,7 @@ def build() -> Path:
                 ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; see the top portfolio drift between latest runs; open one asset for exact findings/runs/schedules, its finding trend and the latest new/resolved changes; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
+                ["Appearance", "The floating button in the bottom-right corner switches the color scheme (auto, GitHub Dark, Midnight, Ocean, Light, High contrast) and sets a custom accent color. The choice is kept in this browser only."],
             ],
             widths=[40 * mm, None],
         ),
@@ -1394,6 +1395,47 @@ def build() -> Path:
             "page shows the top ten and links to the JSON endpoint "
             "<font name='Courier'>GET /api/v1/targets/drift?limit=100</font>. Both surfaces use exact-host matching "
             "and are readable by viewers."
+        ),
+    ]
+
+    # ------------------------------------------- 4.18 interface colors
+    story += [
+        h2("4.18 Interface color selection"),
+        p(
+            "Every page has an <b>Appearance</b> button pinned to the bottom-right corner. It opens a small "
+            "panel with six color schemes and a custom accent picker, so the console can match a projector, "
+            "a bright office or a dark SOC without changing any server setting."
+        ),
+        table(
+            ["Scheme", "Look"],
+            [
+                ["Auto (system)", "Follows your operating system's light/dark preference and updates when it changes."],
+                ["GitHub Dark", "The default dark palette with blue accents."],
+                ["Midnight", "Deep navy background with violet accents."],
+                ["Ocean", "Teal-tinted dark palette for low-light rooms."],
+                ["Light", "Light background with blue accents for daylight or printing."],
+                ["High contrast", "Black background, white borders and yellow accents for maximum legibility."],
+            ],
+            widths=[40 * mm, None],
+        ),
+        p(
+            "The <b>Accent color</b> picker overrides the scheme's accent immediately; <b>reset</b> returns to "
+            "the scheme default. The accent is expanded into the hover, tint and highlight tokens automatically, "
+            "so links, active tabs, focus rings and table hover states stay consistent."
+        ),
+        *bullets(
+            [
+                "Selections are stored in this browser only (<font name='Courier'>localStorage</font> keys "
+                "<font name='Courier'>sx_theme</font> and <font name='Courier'>sx_accent</font>); nothing is written to the database or sent to the server.",
+                "The choice persists across pages and reloads, and applies before the page paints to avoid a flash of the wrong theme.",
+                "The panel works on the login, 404 and 403 pages too, and closes with <b>Escape</b>, the close button or a click outside.",
+                "Severity colors (low, high, critical) are theme tokens, so badges and dashboard chips remain readable in every scheme.",
+                "Because it is purely client-side, the selector needs no role: viewers, operators and admins can all use it.",
+            ]
+        ),
+        p(
+            "To start over, open the panel and choose <b>Auto (system)</b>, then press <b>reset</b> next to the "
+            "accent picker. Clearing site data for the console has the same effect."
         ),
     ]
 
