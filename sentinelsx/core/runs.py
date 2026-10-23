@@ -184,8 +184,15 @@ def list_runs(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    *,
+    exact_target: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return runs newest-first with their finding counts."""
+    """Return runs newest-first with their finding counts.
+
+    ``target`` is a prefix by default (the historical CLI behaviour).  The
+    asset detail view passes ``exact_target=True`` so ``a.local`` cannot pull
+    in ``a.local.evil``.
+    """
     if database.SessionLocal is None:
         database.init_db()
     session = database.get_session()
@@ -200,7 +207,10 @@ def list_runs(
         if module:
             query = query.filter(Scan.module == module.strip().lower())
         if target:
-            query = query.filter(Scan.target.startswith(target.strip()))
+            if exact_target:
+                query = query.filter(Scan.target == target.strip())
+            else:
+                query = query.filter(Scan.target.startswith(target.strip()))
         if status:
             query = query.filter(Scan.status == status.strip().lower())
         if offset and int(offset) > 0:

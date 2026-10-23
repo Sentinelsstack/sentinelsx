@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 
+from ...core.coverage import inventory_summary
 from ...core.findings import SEVERITIES
 from ...core.targets import (
     TARGET_STATUSES,
@@ -69,6 +70,12 @@ def add_parser(subparsers) -> None:
     )
     listing.add_argument("--json", action="store_true")
     listing.set_defaults(func=run, targets_action="list")
+
+    summary = action.add_parser(
+        "summary", help="coverage, open findings and the riskiest assets"
+    )
+    summary.add_argument("--json", action="store_true")
+    summary.set_defaults(func=run, targets_action="summary")
 
     show = action.add_parser("show", help="show one inventory row")
     selector = show.add_mutually_exclusive_group(required=True)
@@ -144,6 +151,7 @@ def run(args) -> int:
     action = str(getattr(args, "targets_action", None) or "")
     handlers = {
         "list": _list,
+        "summary": _summary,
         "show": _show,
         "add": _add,
         "update": _update,
@@ -211,6 +219,93 @@ def _list(args) -> int:
         "[dim]tip: `targets show --host HOST` prints the full rollup; "
         "`targets export assets.csv` shares the inventory[/dim]"
     )
+    return 0
+
+
+def _summary(args) -> int:
+    try:
+        data = inventory_summary()
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(f"could not build the inventory summary: {exc}")
+        return 1
+
+    if args.json:
+        print_json(data)
+        return 0
+
+    targets = data["targets"]
+    coverage = data["coverage"]
+    findings = data["findings"]
+
+    section("Asset inventory summary")
+    if not targets["total"]:
+        console.print(
+            "[dim]no targets yet - `sentinelsx scan` records them implicitly, "
+            "or add one with `sentinelsx targets add 10.0.0.5`[/dim]"
+        )
+        return 0
+    print_table(
+        ["Coverage", "Value"],
+        [
+            ("targets", targets["total"]),
+            ("scanned at least once", coverage["scanned"]),
+            ("never scanned", coverage["never_scanned"]),
+            ("  of which active", coverage["never_scanned_active"]),
+            ("coverage", f"{coverage['percent_scanned']}%"),
+            ("targets with open findings", findings["targets_with_open"]),
+        ],
+        title="coverage",
+    )
+    print_table(
+        ["Status", "Targets"],
+        [
+            (status, count)
+            for status, count in targets["by_status"].items()
+        ],
+        title="by lifecycle status",
+    )
+    print_table(
+        ["Criticality", "Targets"],
+        [
+            (severity.upper(), count)
+            for severity, count in targets["by_criticality"].items()
+        ],
+        title="by business criticality",
+    )
+    print_table(
+        ["Severity", "Total", "Open"],
+        [
+            (
+                severity.upper(),
+                findings["by_severity"][severity],
+                findings["open_by_severity"][severity],
+            )
+            for severity in SEVERITIES
+        ],
+        title=f"findings: {findings['total']} total, {findings['open']} open",
+    )
+
+    if data["top_targets"]:
+        print_table(
+            ["ID", "Host", "Criticality", "Open", "Risk"],
+            [
+                (
+                    row["id"],
+                    row["host"],
+                    (row["criticality"] or "-").upper(),
+                    row["open"],
+                    row["risk_score"],
+                )
+                for row in data["top_targets"]
+            ],
+            title="riskiest assets",
+        )
+    if findings["unknown_targets"]:
+        console.print(
+            f"[yellow]warning:[/yellow] {findings['unknown_targets']} finding "
+            "host(s) are not in the inventory "
+            "(see `targets summary --json` for the list)"
+        )
     return 0
 
 

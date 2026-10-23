@@ -77,6 +77,41 @@ _TEMPLATE = Template(r"""<!DOCTYPE html>
     </div>
   </div>
 
+  {% set inv = report.get('inventory') %}
+  {% if inv %}
+  <div class="card">
+    <h2>Asset Inventory &amp; Coverage</h2>
+    <div class="grid">
+      <div class="stat"><b>{{ inv.targets.total }}</b><span>Inventory Targets</span></div>
+      <div class="stat"><b>{{ inv.coverage.percent_scanned }}%</b><span>Scanned</span></div>
+      <div class="stat"><b>{{ inv.coverage.never_scanned_active }}</b><span>Active, Never Scanned</span></div>
+      <div class="stat"><b>{{ inv.findings.open }}</b><span>Open Findings</span></div>
+      <div class="stat"><b>{{ inv.findings.unknown_targets }}</b><span>Hosts Not In Inventory</span></div>
+    </div>
+    <p><small>Coverage counts assets with at least one recorded run. Findings in this
+    section cover the whole database, including hosts outside the report filters.</small></p>
+    {% if inv.top_targets %}
+    <table>
+      <tr><th>Host</th><th>Criticality</th><th>Status</th><th>Open</th><th>Critical</th><th>High</th><th>Risk</th><th>Last Run</th></tr>
+      {% for t in inv.top_targets %}
+      <tr>
+        <td>{{ t.host }}</td>
+        <td>{{ (t.criticality or '-')|upper }}</td>
+        <td>{{ t.status }}</td>
+        <td>{{ t.open }}</td>
+        <td>{{ t.critical }}</td>
+        <td>{{ t.high }}</td>
+        <td><b>{{ t.risk_score }}</b></td>
+        <td><small>{{ (t.last_run_at or '-')[:19] }}</small></td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p>No inventory targets recorded.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <div class="card">
     <h2>Severity Distribution</h2>
     <div class="chart-wrap"><canvas id="severityChart"></canvas></div>

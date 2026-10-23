@@ -231,6 +231,7 @@ def _empty_stats() -> dict[str, Any]:
             "total": 0,
             "open": 0,
             "by_severity": {severity: 0 for severity in SEVERITIES},
+            "open_by_severity": {severity: 0 for severity in SEVERITIES},
         },
         "runs": {"total": 0, "last_run_at": None, "last_status": ""},
         "schedules": 0,
@@ -265,6 +266,9 @@ def _stats_for_hosts(session: Any, hosts: list[str]) -> dict[str, dict[str, Any]
             bucket[severity] += total
         if status in OPEN_FINDING_STATUSES:
             entry["findings"]["open"] += total
+            open_bucket = entry["findings"]["open_by_severity"]
+            if severity in open_bucket:
+                open_bucket[severity] += total
 
     run_rows = (
         session.query(Scan.target, func.count(Scan.id), func.max(Scan.finished_at))

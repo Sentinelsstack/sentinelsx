@@ -119,7 +119,85 @@ def _build_story(report: dict[str, Any]) -> list:
             _hardening_table(report["hardening"]),
         ]
 
-    return cover + exec_summary + findings + remediation + hardening
+    inventory = []
+    if report.get("inventory"):
+        inventory = _inventory_story(report["inventory"])
+
+    return cover + exec_summary + inventory + findings + remediation + hardening
+
+
+def _inventory_story(inventory: dict[str, Any]) -> list:
+    """Render the optional asset-inventory coverage section (Batch 14)."""
+    styles = getSampleStyleSheet()
+    targets = inventory.get("targets") or {}
+    coverage = inventory.get("coverage") or {}
+    findings = inventory.get("findings") or {}
+
+    metrics = [
+        ["Metric", "Value"],
+        ["Inventory targets", str(targets.get("total", 0))],
+        ["Scanned at least once", str(coverage.get("scanned", 0))],
+        ["Never scanned", str(coverage.get("never_scanned", 0))],
+        ["Active but never scanned", str(coverage.get("never_scanned_active", 0))],
+        ["Coverage", f"{coverage.get('percent_scanned', 0.0)}%"],
+        ["Open findings (all hosts)", str(findings.get("open", 0))],
+        ["Hosts with findings but no inventory row", str(findings.get("unknown_targets", 0))],
+    ]
+    story = [
+        Paragraph("Asset Inventory &amp; Coverage", styles["Heading1"]),
+        Paragraph(
+            "Coverage counts inventory assets with at least one recorded run. The "
+            "finding totals here cover the whole database, including hosts outside "
+            "the report filters.",
+            styles["Normal"],
+        ),
+        Spacer(1, 0.3 * cm),
+        _inventory_table(metrics, [9 * cm, 5 * cm]),
+    ]
+
+    top = inventory.get("top_targets") or []
+    if top:
+        rows = [
+            ["Host", "Criticality", "Status", "Open", "Critical", "High", "Risk"]
+        ]
+        for row in top:
+            rows.append(
+                [
+                    Paragraph(escape(str(row.get("host", ""))), styles["BodyText"]),
+                    str(row.get("criticality", "")).upper(),
+                    str(row.get("status", "")),
+                    str(row.get("open", 0)),
+                    str(row.get("critical", 0)),
+                    str(row.get("high", 0)),
+                    str(row.get("risk_score", 0)),
+                ]
+            )
+        story.extend(
+            [
+                Spacer(1, 0.5 * cm),
+                Paragraph("Riskiest assets", styles["Heading2"]),
+                _inventory_table(rows, [4.2 * cm, 2.2 * cm, 2.2 * cm, 1.4 * cm, 1.6 * cm, 1.2 * cm, 1.2 * cm]),
+            ]
+        )
+    story.append(PageBreak())
+    return story
+
+
+def _inventory_table(rows: list, col_widths: list) -> Table:
+    table = Table(rows, colWidths=col_widths, hAlign="LEFT")
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]
+        )
+    )
+    return table
 
 
 def _summary_table(report: dict[str, Any]) -> Table:

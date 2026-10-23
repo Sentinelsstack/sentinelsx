@@ -813,7 +813,7 @@ def create_app(auth: Any = None) -> Flask:
                 ),
                 400,
             )
-        filters = {
+        filters: dict[str, Any] = {
             "module": args.get("module") or None,
             "target": args.get("target") or None,
             "status": status,
@@ -1330,6 +1330,20 @@ def create_app(auth: Any = None) -> Flask:
             }
         )
 
+    @app.get("/api/v1/targets/summary")
+    def api_v1_targets_summary() -> Any:
+        """Coverage, open-finding totals and the riskiest inventory assets."""
+        from ..core.coverage import inventory_summary
+
+        try:
+            summary = inventory_summary()
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify({"api": API_VERSION, "summary": summary})
+
     @app.post("/api/v1/targets")
     def api_v1_target_create() -> Any:
         """Add one host to the inventory (operator/admin)."""
@@ -1390,6 +1404,25 @@ def create_app(auth: Any = None) -> Flask:
         if row is None:
             return jsonify({"api": API_VERSION, "error": "no such target"}), 404
         return jsonify({"api": API_VERSION, "target": row})
+
+    @app.get("/api/v1/targets/<int:target_id>/profile")
+    def api_v1_target_profile(target_id: int) -> Any:
+        """One asset with its exact findings, runs and schedules."""
+        from ..core.coverage import target_profile
+
+        profile = target_profile(target_id)
+        if profile is None:
+            return jsonify({"api": API_VERSION, "error": "no such target"}), 404
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "target": profile["target"],
+                "risk_score": profile["risk_score"],
+                "findings": profile["findings"],
+                "runs": profile["runs"],
+                "schedules": profile["schedules"],
+            }
+        )
 
     @app.patch("/api/v1/targets/<int:target_id>")
     def api_v1_target_update(target_id: int) -> Any:
@@ -1797,7 +1830,7 @@ def create_app(auth: Any = None) -> Flask:
         if status and status not in RUN_STATUSES:
             page_error = f"unknown run status {status!r}"
             status = None
-        filters = {
+        filters: dict[str, Any] = {
             "module": args.get("module") or None,
             "target": args.get("target") or None,
             "status": status,
@@ -1940,10 +1973,17 @@ def create_app(auth: Any = None) -> Flask:
             key: value for key, value in filters.items() if value
         }
         query["limit"] = limit
+        try:
+            from ..core.coverage import inventory_summary
+
+            summary: dict[str, Any] | None = inventory_summary()
+        except Exception:  # noqa: BLE001 - coverage is optional on this page
+            summary = None
         return render_template(
             "targets.html",
             targets=targets,
             total=total,
+            summary=summary,
             offset=offset,
             limit=limit,
             filters=filters,
@@ -1959,6 +1999,28 @@ def create_app(auth: Any = None) -> Flask:
             has_prev=offset > 0,
             has_next=offset + limit < total,
             page_error=page_error,
+        )
+
+    @app.get("/targets/<int:target_id>")
+    def target_detail_page(target_id: int) -> Any:
+        """Drill-down for one inventory asset (exact-host matching)."""
+        from ..core.coverage import target_profile
+
+        profile = target_profile(target_id)
+        if profile is None:
+            return "no such target", 404
+        row = profile["target"]
+        return render_template(
+            "target_detail.html",
+            target=row,
+            risk_score=profile["risk_score"],
+            findings=profile["findings"],
+            runs=profile["runs"],
+            schedules=profile["schedules"],
+            can_manage=_targets_allowed(),
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
         )
 
     @app.get("/api/v1/audit")

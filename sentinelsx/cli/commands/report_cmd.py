@@ -50,6 +50,14 @@ def add_parser(subparsers) -> None:
         help="also include false_positive/accepted/closed findings",
     )
     parser.add_argument("--title", help="report title (--from-db only)")
+    parser.add_argument(
+        "--inventory",
+        action="store_true",
+        help=(
+            "add an asset-inventory coverage section (--from-db only); the "
+            "summary covers every persisted finding, not just the filtered rows"
+        ),
+    )
     parser.set_defaults(func=run)
 
 
@@ -96,6 +104,10 @@ def _db_payload(args) -> tuple[dict, int]:
             "excluded_triaged": excluded,
         },
     }
+    if getattr(args, "inventory", False):
+        from ...core.coverage import inventory_summary
+
+        payload["inventory"] = inventory_summary()
     return payload, excluded
 
 
@@ -104,11 +116,14 @@ def run(args) -> int:
     filters_used = any(
         getattr(args, name, None) is not None
         for name in ("target", "module", "severity", "status", "tag", "limit", "title")
-    )
+    ) or bool(getattr(args, "inventory", False))
     if not getattr(args, "from_db", False) and (
         filters_used or getattr(args, "include_triaged", False)
     ):
-        error("--target/--module/--severity/--status/--tag/--limit/--title only apply to --from-db")
+        error(
+            "--target/--module/--severity/--status/--tag/--limit/--title/"
+            "--inventory only apply to --from-db"
+        )
         return 2
 
     if getattr(args, "from_db", False):

@@ -83,6 +83,17 @@
 
   <section class="panel">
     <h2>Inventory</h2>
+    {% if summary %}
+    <p class="muted">
+      <b>{{ summary.targets.total }}</b> asset(s) &middot;
+      <b>{{ summary.coverage.percent_scanned }}%</b> scanned at least once &middot;
+      <b>{{ summary.coverage.never_scanned_active }}</b> active but never scanned &middot;
+      <b>{{ summary.findings.open }}</b> open finding(s) across
+      <b>{{ summary.findings.targets_with_open }}</b> asset(s);
+      <b>{{ summary.findings.unknown_targets }}</b> finding host(s) are not in the inventory.
+      <a class="finding-link" href="{{ url_for('api_v1_targets_summary') }}">api</a>
+    </p>
+    {% endif %}
     <form class="findings-toolbar" method="get" action="{{ url_for('targets_page') }}">
       <div class="field">
         <label for="t-search">search</label>
@@ -137,7 +148,7 @@
       <tbody>
         {% for row in targets %}
         <tr>
-          <td class="mono"><a class="finding-link" href="{{ url_for('findings_page', target=row.host) }}">{{ row.host }}</a>{% if row.ip %}<br><span class="muted mono">{{ row.ip }}</span>{% endif %}</td>
+          <td class="mono"><a class="finding-link" href="{{ url_for('target_detail_page', target_id=row.id) }}">{{ row.host }}</a>{% if row.ip %}<br><span class="muted mono">{{ row.ip }}</span>{% endif %}</td>
           <td>{{ row.name or '&mdash;'|safe }}</td>
           <td><span class="badge">{{ row.criticality }}</span></td>
           <td>

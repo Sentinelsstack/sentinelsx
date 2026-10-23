@@ -29,7 +29,8 @@ def normalize(data: str | dict | Any) -> dict[str, Any]:
 
     Returns:
         ``{"meta", "scan", "findings", "hardening", "summary"}`` where
-        ``summary`` carries totals by severity.
+        ``summary`` carries totals by severity. An ``inventory`` key is added
+        only when the input supplies an asset-inventory summary.
     """
     data = _load(data)
     if not isinstance(data, dict):
@@ -76,6 +77,11 @@ def normalize(data: str | dict | Any) -> dict[str, Any]:
     report["hardening"] = list(
         data.get("hardening") or (data.get("hardening") or {}).get("checks", []) or []
     )
+    inventory = data.get("inventory")
+    if isinstance(inventory, dict) and "coverage" in inventory:
+        # Optional asset-inventory section (``report --from-db --inventory``).
+        # Only the summary is accepted here; host metadata lives in the DB.
+        report["inventory"] = inventory
     report["summary"] = _summarize(report["findings"])
 
     if report["scan"] or report["findings"] or data.get("traceroute") or data.get("recon"):

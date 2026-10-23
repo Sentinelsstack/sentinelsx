@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX - {{ target.host }}</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">asset</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab active" href="{{ url_for('targets_page') }}">targets</a>
+    <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
+    <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  <section class="panel">
+    <h2>{{ target.host }} <span class="badge">{{ target.criticality }}</span> <span class="badge">{{ target.status }}</span></h2>
+    <p class="muted">
+      Asset #{{ target.id }} &middot; name <b>{{ target.name or '&mdash;'|safe }}</b>
+      &middot; owner <b>{{ target.owner or '&mdash;'|safe }}</b>
+      &middot; risk score <b>{{ risk_score }}</b>
+      &middot; <a class="finding-link" href="{{ url_for('targets_page') }}">back to inventory</a>
+      &middot; <a class="finding-link" href="{{ url_for('api_v1_target_profile', target_id=target.id) }}">api</a>
+    </p>
+    <table class="finding-table">
+      <tr><th>ip</th><td class="mono">{{ target.ip or '&mdash;'|safe }}</td></tr>
+      <tr><th>tags</th><td class="mono">{{ target.tags|join(', ') or '&mdash;'|safe }}</td></tr>
+      <tr><th>description</th><td>{{ target.description or '&mdash;'|safe }}</td></tr>
+      <tr><th>created</th><td class="mono">{{ (target.created_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td></tr>
+      <tr><th>updated</th><td class="mono">{{ (target.updated_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td></tr>
+    </table>
+    <p class="muted">
+      findings <b>{{ target.stats.findings.total }}</b>
+      ({{ target.stats.findings.open }} open)
+      &middot; runs <b>{{ target.stats.runs.total }}</b>
+      ({{ target.stats.runs.last_status or 'never run' }})
+      &middot; schedules <b>{{ target.stats.schedules }}</b>
+      {% if target.stats.runs.last_run_at %}
+      &middot; last run <span class="mono">{{ target.stats.runs.last_run_at[:19]|replace('T', ' ') }}</span>
+      {% endif %}
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>Findings</h2>
+    {% if findings %}
+    <table class="finding-table">
+      <thead>
+        <tr><th>severity</th><th>title</th><th>port</th><th>cvss</th><th>status</th><th>module</th></tr>
+      </thead>
+      <tbody>
+        {% for row in findings %}
+        <tr>
+          <td><span class="badge">{{ row.severity }}</span></td>
+          <td>{{ row.title }}
+            <br><a class="finding-link" href="{{ url_for('finding_detail', finding_id=row.id) }}">details</a>
+          </td>
+          <td>{{ row.port if row.port else '&mdash;'|safe }}</td>
+          <td>{% if row.cvss is not none %}{{ '%.1f'|format(row.cvss) }}{% else %}&mdash;{% endif %}</td>
+          <td>{{ row.status }}</td>
+          <td class="mono">{{ row.module or '&mdash;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No findings recorded for this exact host.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Runs</h2>
+    {% if runs %}
+    <table class="finding-table">
+      <thead>
+        <tr><th>run</th><th>module</th><th>status</th><th>started</th><th>finished</th><th>findings</th></tr>
+      </thead>
+      <tbody>
+        {% for row in runs %}
+        <tr>
+          <td class="mono"><a class="finding-link" href="{{ url_for('run_detail', run_id=row.id) }}">#{{ row.id }}</a></td>
+          <td>{{ row.module }}</td>
+          <td><span class="badge">{{ row.status }}</span></td>
+          <td class="mono">{{ (row.started_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td class="mono">{{ (row.finished_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td>{{ row.finding_count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No runs recorded for this exact host.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Schedules</h2>
+    {% if schedules %}
+    <table class="finding-table">
+      <thead>
+        <tr><th>id</th><th>name</th><th>trigger</th><th>state</th><th>last status</th><th>next run</th></tr>
+      </thead>
+      <tbody>
+        {% for row in schedules %}
+        <tr>
+          <td class="mono">#{{ row.id }}</td>
+          <td class="mono">{{ row.name }}</td>
+          <td>{{ row.trigger }}</td>
+          <td><span class="badge">{{ 'enabled' if row.enabled else 'paused' }}</span></td>
+          <td>{{ row.last_status or '&mdash;'|safe }}</td>
+          <td class="mono">{{ (row.next_run or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No workflow schedules target this exact host.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. Asset drill-downs match the exact host; subdomains and look-alike names are never mixed in.</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
