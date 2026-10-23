@@ -9,12 +9,13 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header>
   <div class="brand">
     <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
     <h1>SentinelsX <span class="tag">web console</span></h1>
   </div>
-  <nav id="tabs">
+  <nav id="tabs" aria-label="Primary">
     {% for name in forms %}<button class="tab" data-cmd="{{ name }}">{{ name }}</button>{% endfor %}
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
     <a class="tab" href="{{ url_for('targets_page') }}">targets</a>
@@ -31,7 +32,7 @@
   {% endif %}
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <section class="panel hidden" id="intro">
     <h2>Welcome</h2>
     <p>Pick a module tab above. Every action runs the real SentinelsX CLI

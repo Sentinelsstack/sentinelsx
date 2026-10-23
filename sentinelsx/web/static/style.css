@@ -3,9 +3,11 @@
   --bg: #0d1117;
   --panel: #161b22;
   --border: #30363d;
+  --border-strong: #7d8590;
   --text: #e6edf3;
   --muted: #8b949e;
   --accent: #58a6ff;
+  --accent-text: var(--accent);
   --accent-strong: #1f6feb;
   --accent-soft: #58a6ff33;
   --accent-faint: #58a6ff14;
@@ -27,9 +29,11 @@
   --bg: #0b1020;
   --panel: #121a2e;
   --border: #263352;
+  --border-strong: #64749c;
   --text: #e8ecff;
   --muted: #98a2c0;
   --accent: #a78bfa;
+  --accent-text: var(--accent);
   --accent-strong: #7c3aed;
   --accent-soft: #a78bfa33;
   --accent-faint: #a78bfa14;
@@ -48,9 +52,11 @@
   --bg: #061a1f;
   --panel: #0b262e;
   --border: #164e5a;
+  --border-strong: #458c9b;
   --text: #e0f7fa;
   --muted: #7fb6bf;
   --accent: #2dd4bf;
+  --accent-text: var(--accent);
   --accent-strong: #0d9488;
   --accent-soft: #2dd4bf33;
   --accent-faint: #2dd4bf14;
@@ -69,9 +75,11 @@
   --bg: #f6f8fa;
   --panel: #ffffff;
   --border: #d0d7de;
+  --border-strong: #6e7781;
   --text: #1f2328;
   --muted: #59636e;
   --accent: #0969da;
+  --accent-text: #0550ae;
   --accent-strong: #0550ae;
   --accent-soft: #0969da26;
   --accent-faint: #0969da0f;
@@ -90,9 +98,11 @@
   --bg: #000000;
   --panel: #000000;
   --border: #ffffff;
+  --border-strong: #ffffff;
   --text: #ffffff;
   --muted: #c9d1d9;
   --accent: #ffff00;
+  --accent-text: var(--accent);
   --accent-strong: #ffff00;
   --accent-soft: #ffff0033;
   --accent-faint: #ffff0014;
@@ -103,7 +113,7 @@
   --sev-low-border: #00ffff;
   --sev-high: #ffaa00;
   --sev-high-border: #ffaa00;
-  --sev-critical-bg: #ff0000;
+  --sev-critical-bg: #b30000;
 }
 
 @media (prefers-color-scheme: light) {
@@ -112,9 +122,11 @@
     --bg: #f6f8fa;
     --panel: #ffffff;
     --border: #d0d7de;
+    --border-strong: #6e7781;
     --text: #1f2328;
     --muted: #59636e;
     --accent: #0969da;
+    --accent-text: #0550ae;
     --accent-strong: #0550ae;
     --accent-soft: #0969da26;
     --accent-faint: #0969da0f;
@@ -129,7 +141,69 @@
   }
 }
 
+/* Honour an explicit "more contrast" system setting when following auto. */
+@media (prefers-contrast: more) {
+  :root[data-theme="auto"] {
+    color-scheme: dark;
+    --bg: #000000;
+    --panel: #000000;
+    --border: #ffffff;
+    --border-strong: #ffffff;
+    --text: #ffffff;
+    --muted: #c9d1d9;
+    --accent: #ffff00;
+    --accent-text: #ffff00;
+    --accent-strong: #ffff00;
+    --accent-soft: #ffff0033;
+    --accent-faint: #ffff0014;
+    --green: #00ff66;
+    --red: #ff4444;
+    --yellow: #ffff00;
+    --sev-low: #00ffff;
+    --sev-low-border: #00ffff;
+    --sev-high: #ffaa00;
+    --sev-high-border: #ffaa00;
+    --sev-critical-bg: #b30000;
+  }
+}
+
+html { scroll-padding-top: 16px; scroll-padding-bottom: 96px; }
+
 * { box-sizing: border-box; }
+
+/* Visible only to screen readers but still announced. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Keyboard bypass for the repeated header navigation. */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: 100;
+  padding: 10px 16px;
+  border: 2px solid var(--accent);
+  border-radius: 0 0 8px 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.skip-link:focus {
+  top: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+main:focus { outline: none; }
 
 body {
   margin: 0;
@@ -184,7 +258,7 @@ h2 { margin-top: 0; font-size: 1.05rem; color: var(--accent); }
 
 .tab {
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--text);
   padding: 8px 16px;
   border-radius: 6px;
@@ -192,7 +266,7 @@ h2 { margin-top: 0; font-size: 1.05rem; color: var(--accent); }
   text-transform: capitalize;
 }
 .tab:hover { border-color: var(--accent); }
-.tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 
 main { max-width: 900px; margin: 24px auto; padding: 0 16px; }
 
@@ -217,12 +291,28 @@ label { color: var(--muted); font-size: 0.82rem; text-transform: uppercase; lett
 input[type="text"], input[type="number"], select, textarea {
   background: var(--bg);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 8px 10px;
   font-size: 0.92rem;
 }
-input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+input[type="color"] { border: 1px solid var(--border-strong); }
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+/* Never remove the focus indicator: keyboard users need a visible ring. */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .run-btn {
   grid-column: 1 / -1;
@@ -235,14 +325,14 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   border-radius: 6px;
   cursor: pointer;
 }
-.run-btn:hover { background: #2ea043; }
+.run-btn:hover { background: #1f883d; }
 .run-btn:disabled { opacity: 0.5; cursor: wait; }
 
 .bg-btn {
   grid-column: 1 / -1;
   justify-self: start;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--muted);
   padding: 10px 16px;
   border-radius: 6px;
@@ -274,7 +364,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .handler-state button, .handler-bind button,
 .handler-interact button {
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--text);
   border-radius: 6px;
   padding: 8px 14px;
@@ -285,7 +375,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .handler-interact button:hover { border-color: var(--accent); color: var(--accent); }
 .handler-bind input, .handler-interact input {
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--text);
   border-radius: 6px;
   padding: 8px 10px;
@@ -303,11 +393,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .mini {
   float: right;
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--muted);
   border-radius: 5px;
   cursor: pointer;
   font-size: 0.75rem;
+  min-height: 24px;
   padding: 3px 8px;
 }
 
@@ -449,7 +540,7 @@ h3 { font-size: 0.95rem; color: var(--accent); margin: 18px 0 6px; }
 .chip {
   display: inline-block;
   padding: 4px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--bg);
   color: var(--text);
@@ -492,7 +583,7 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   gap: 8px;
   padding: 9px 14px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--panel);
   color: var(--text);
   font-size: 0.82rem;
@@ -500,11 +591,9 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   cursor: pointer;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
-.theme-toggle:hover,
-.theme-toggle:focus-visible {
+.theme-toggle:hover {
   border-color: var(--accent);
-  color: var(--accent);
-  outline: none;
+  color: var(--accent-text);
 }
 
 .theme-swatch {
@@ -512,14 +601,16 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   height: 14px;
   border-radius: 50%;
   background: var(--accent);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
 }
 
 .theme-panel {
   width: min(19rem, calc(100vw - 36px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
   padding: 14px 16px;
   border-radius: 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--panel);
   color: var(--text);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -537,6 +628,11 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   color: var(--accent);
 }
 .theme-panel-head .mini { float: none; }
+.theme-panel .mini {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 4px 9px;
+}
 
 .theme-options {
   display: grid;
@@ -549,9 +645,10 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   display: flex;
   align-items: center;
   gap: 7px;
+  min-height: 34px;
   padding: 7px 9px;
   border-radius: 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--bg);
   color: var(--text);
   font-size: 0.78rem;
@@ -563,10 +660,10 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.theme-option[aria-pressed="true"] {
+.theme-option[aria-checked="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -575,7 +672,7 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   height: 12px;
   border-radius: 3px;
   flex: 0 0 auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--accent);
 }
 .theme-option[data-theme="auto"] .swatch {
@@ -602,10 +699,10 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   flex: 1 1 auto;
 }
 .theme-accent input[type="color"] {
-  width: 38px;
-  height: 28px;
+  width: 44px;
+  height: 32px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg);
   cursor: pointer;
@@ -615,10 +712,35 @@ a.chip:hover { border-color: var(--accent); color: var(--accent); }
   border: none;
   border-radius: 4px;
 }
+.theme-accent output {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 0.78rem;
+  color: var(--text);
+  min-width: 4.6rem;
+  text-align: right;
+}
 .theme-accent .mini { float: none; }
+
+/* Windows High Contrast mode: rely on system colors for boundaries. */
+@media (forced-colors: active) {
+  .theme-toggle,
+  .theme-panel,
+  .theme-option,
+  .theme-accent input[type="color"] {
+    border: 1px solid ButtonBorder;
+  }
+  .theme-option[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .theme-panel {
+    box-shadow: none;
+  }
+}
 
 @media (max-width: 700px) {
   .theme-control { right: 10px; bottom: 10px; }
   .theme-toggle { padding: 8px 12px; font-size: 0.78rem; }
   .theme-options { grid-template-columns: 1fr; }
+  .theme-panel { max-height: calc(100vh - 80px); }
 }

@@ -9,16 +9,17 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header>
   <div class="brand">
     <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
     <h1>SentinelsX <span class="tag">runs</span></h1>
   </div>
-  <nav id="tabs">
+  <nav id="tabs" aria-label="Primary">
     <a class="tab" href="{{ url_for('index') }}">console</a>
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
     <a class="tab" href="{{ url_for('targets_page') }}">targets</a>
-    <a class="tab active" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab active" aria-current="page" href="{{ url_for('runs_page') }}">runs</a>
     <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
     <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>
     {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
@@ -30,7 +31,7 @@
   {% endif %}
 </header>
 
-<main class="wide">
+<main id="main" tabindex="-1" class="wide">
   {% if page_error %}
   <div class="panel"><p class="warn">Could not query runs: {{ page_error }}</p></div>
   {% endif %}

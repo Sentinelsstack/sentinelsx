@@ -9,17 +9,18 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header>
   <div class="brand">
     <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
     <h1>SentinelsX <span class="tag">forbidden</span></h1>
   </div>
-  <nav id="tabs">
+  <nav id="tabs" aria-label="Primary">
     <a class="tab" href="{{ url_for('index') }}">console</a>
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
   </nav>
 </header>
-<main>
+<main id="main" tabindex="-1">
   <section class="panel">
     <h2>403 &mdash; not available</h2>
     <p>{{ message }}</p>
