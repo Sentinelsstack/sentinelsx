@@ -598,11 +598,13 @@ def build() -> Path:
         ),
         cmd_ref(
             "targets",
-            "Curate the persisted target/asset inventory: add hosts, tags, criticality, lifecycle status and an owner, then list rollups, review coverage or import/export the list.",
+            "Curate the persisted target/asset inventory: add hosts, tags, criticality, lifecycle status and an owner, then list rollups, review coverage/freshness and trends, or import/export the list.",
             "sentinelsx targets ACTION [options]",
             [
                 ["list", "Inventory rows with open/total findings, runs and last run; filter by --status/--criticality/--tag/--search"],
-                ["summary", "Coverage, open findings and the riskiest assets (--json for pipelines)"],
+                ["summary", "Coverage, freshness, open findings and the riskiest assets (--json for pipelines)"],
+                ["stale", "Assets due for a scan: last run older than --days (default 30) or never scanned"],
+                ["trend --id ID", "Per-run finding counts with new/resolved deltas for one asset (--limit N)"],
                 ["show", "One row and its full rollup (--id ID or --host HOST)"],
                 ["add HOST", "Create a row from a host, IP or URL (stored as the bare host)"],
                 ["update --id ID", "Change --name/--ip/--description/--tag/--criticality/--status/--owner"],
@@ -613,13 +615,15 @@ def build() -> Path:
             ],
             [
                 "sentinelsx targets summary --json\n"
+                "sentinelsx targets stale --days 30\n"
+                "sentinelsx targets trend --id 3 --limit 10\n"
                 "sentinelsx targets list --status active --criticality high\n"
                 "sentinelsx targets add https://app.example.com --tag prod --tag pci --owner alice\n"
                 "sentinelsx targets update --id 3 --status retired --clear-owner\n"
                 "sentinelsx targets show --host 10.0.0.5 --json\n"
                 "sentinelsx targets import assets.csv && sentinelsx targets export assets.json"
             ],
-            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings.",
+            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings; trend/scan-due views use exact-host matching.",
         ),
         cmd_ref(
             "notify",
@@ -812,7 +816,7 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
-                ["Targets", "Browse the asset inventory with findings/runs rollups and coverage; open one asset for exact findings/runs/schedules; add or retire hosts, tag and own them (mutations need operator)."],
+                ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; open one asset for exact findings/runs/schedules and its finding trend; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
@@ -871,8 +875,10 @@ def build() -> Path:
             "<font name='Courier'>/api/v1/schedules[/&lt;id&gt;]</font> (list stays readable; create/update/delete "
             "and execute require operator), "
             "<font name='Courier'>/api/v1/targets[/&lt;id&gt;]</font> and "
-            "<font name='Courier'>/api/v1/targets/summary</font> / "
-            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font> (inventory reads are open to viewers; "
+            "<font name='Courier'>/api/v1/targets/summary</font>, "
+            "<font name='Courier'>/api/v1/targets/stale</font>, "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font> and "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/trend</font> (inventory reads are open to viewers; "
             "create/update/delete require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
@@ -1275,6 +1281,49 @@ def build() -> Path:
         code(
             "curl -s http://127.0.0.1:5000/api/v1/targets/3/profile\n"
             "# browser: /targets/3"
+        ),
+    ]
+
+    # ------------------------------------------- 4.15 freshness and trends
+    story += [
+        h2("4.15 Scan freshness and finding trends"),
+        p(
+            "A one-off coverage percentage ages quickly. SentinelsX therefore classifies every asset by its "
+            "<b>last recorded run</b>: <i>fresh</i> up to 7 days, <i>aging</i> up to 30 days, <i>stale</i> beyond "
+            "that, and <i>never</i> when the asset has no run at all. The thresholds are fixed constants so two "
+            "installations read a report the same way. <font name='Courier'>targets summary</font> now prints the "
+            "freshness mix and how many assets need a rescan; report inventory sections include the same numbers."
+        ),
+        code(
+            "sentinelsx targets summary\n"
+            "sentinelsx targets stale                  # default: older than 30 days or never\n"
+            "sentinelsx targets stale --days 14 --json"
+        ),
+        p(
+            "The scan-due worklist covers non-retired assets only - retired assets are not expected to be tested. "
+            "Never-scanned assets are always included because they are the largest gap, and rows are ordered by "
+            "business criticality, current risk and age. Use <font name='Courier'>--include-retired</font> for a "
+            "full audit. The JSON form is served by "
+            "<font name='Courier'>GET /api/v1/targets/stale?days=30</font>."
+        ),
+        p(
+            "<b>Finding trends</b> turn the run ledger into a per-asset time series. For a window of recent runs "
+            "(newest 20 by default, old enough to cover a month of daily scans), "
+            "<font name='Courier'>targets trend --id 3</font> shows each run's finding total and severity mix plus "
+            "how many fingerprints were <i>new</i> or <i>resolved</i> relative to the previous run. The first row "
+            "of the window is a baseline: everything in it counts as new, nothing as resolved. Runs are printed "
+            "oldest first so they read like a chart."
+        ),
+        code(
+            "sentinelsx targets trend --id 3 --limit 10\n"
+            "sentinelsx targets trend --id 3 --json"
+        ),
+        p(
+            "The asset page at <font name='Courier'>/targets/&lt;id&gt;</font> shows the same series and its "
+            "risky/fresh/finding metadata; the JSON endpoint is "
+            "<font name='Courier'>GET /api/v1/targets/&lt;id&gt;/trend?limit=20</font>. Both trend and scan-due "
+            "views use exact-host matching, so look-alike hostnames never share history. Trends observe the "
+            "findings each run produced; current risk scores still come from open findings only (section 4.14)."
         ),
     ]
 

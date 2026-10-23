@@ -115,6 +115,19 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Asset freshness and per-asset finding trends**: `sentinelsx targets stale
+  [--days 30] [--include-retired]` lists non-retired assets whose last run is
+  older than the threshold, or that never ran, ordered by criticality and
+  current risk; `GET /api/v1/targets/stale` serves the same worklist. Inventory
+  summaries and report inventory sections now classify coverage as fresh
+  (<=7 days), aging (<=30 days), stale (>30 days) or never, and report
+  `needs_scan`. `sentinelsx targets trend --id ID [--limit 20]` and
+  `GET /api/v1/targets/<id>/trend` build a chronological per-run series from
+  the run ledger with severity counts and new/resolved fingerprints relative
+  to the previous run (the first run in a window is the baseline). The asset
+  page renders the series next to its freshness and risk metadata. Both views
+  use exact-host matching, so look-alike hosts never share history; readers
+  stay viewer-accessible and no schema change was needed.
 - **Asset coverage, risk ranking and target drill-down**: `sentinelsx targets
   summary [--json]` and `GET /api/v1/targets/summary` report how many inventory
   assets have been scanned at least once, how many active assets never have,
