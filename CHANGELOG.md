@@ -115,6 +115,24 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Target and asset inventory** (schema v9): the `targets` table is now a
+  curated inventory rather than an internal parent for scan rows. Rows carry
+  tags (lower-cased, sorted, de-duplicated, max 20), a business criticality
+  (the shared severity vocabulary), a lifecycle status (`active`, `monitoring`
+  or `retired`), an owner and an update timestamp; scans still create rows
+  automatically. `sentinelsx targets list|show|add|update|remove|import|export`
+  manages them, with `--status`/`--criticality`/`--tag`/`--search` filters,
+  exact host canonicalisation (URLs reduced to the bare host; CIDR refused),
+  and per-row rollups of open/total findings, severity breakdown, runs, last
+  run time/status and schedule count computed from the canonical tables. CSV
+  and JSON import upsert by host, update only non-empty fields and report
+  skipped rows; export omits the statistics. Deleting a target detaches its
+  runs (`target_id` becomes NULL) and never deletes findings. The web console
+  adds `/targets`, `GET/POST /api/v1/targets` and
+  `GET/PATCH/DELETE /api/v1/targets/<id>`; reads stay available to viewers
+  while mutations require operator or admin, and every mutation/import/export
+  is audited. The v8->v9 migration is additive and backfills `updated_at` for
+  existing rows.
 - **Workflow automation and persisted schedules** (schema v8): the workflow
   engine is now reachable without writing Python. `sentinelsx workflow
   list|show|validate|run` lists/validates YAML profiles under `data/profiles`,

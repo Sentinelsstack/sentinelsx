@@ -594,7 +594,30 @@ def build() -> Path:
                 "sentinelsx schedule run --id 3\n"
                 "sentinelsx schedule daemon"
             ],
-            note="schedules are stored in the database (schema v8) and survive restarts; each stores a validated workflow snapshot.",
+            note="schedules are stored in the database (schema v9) and survive restarts; each stores a validated workflow snapshot.",
+        ),
+        cmd_ref(
+            "targets",
+            "Curate the persisted target/asset inventory: add hosts, tags, criticality, lifecycle status and an owner, then list rollups or import/export the list.",
+            "sentinelsx targets ACTION [options]",
+            [
+                ["list", "Inventory rows with open/total findings, runs and last run; filter by --status/--criticality/--tag/--search"],
+                ["show", "One row and its full rollup (--id ID or --host HOST)"],
+                ["add HOST", "Create a row from a host, IP or URL (stored as the bare host)"],
+                ["update --id ID", "Change --name/--ip/--description/--tag/--criticality/--status/--owner"],
+                ["remove --id ID", "Delete the row; its runs are detached and its findings are kept"],
+                ["import PATH / export PATH", "Upsert CSV/JSON assets or write the inventory (--format auto|csv|json)"],
+                ["--clear-tags / --clear-owner", "Clear labels/ownership during an update"],
+                ["--json", "Machine-readable output"],
+            ],
+            [
+                "sentinelsx targets list --status active --criticality high\n"
+                "sentinelsx targets add https://app.example.com --tag prod --tag pci --owner alice\n"
+                "sentinelsx targets update --id 3 --status retired --clear-owner\n"
+                "sentinelsx targets show --host 10.0.0.5 --json\n"
+                "sentinelsx targets import assets.csv && sentinelsx targets export assets.json"
+            ],
+            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings.",
         ),
         cmd_ref(
             "notify",
@@ -785,6 +808,7 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
+                ["Targets", "Browse the asset inventory with findings/runs rollups; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
@@ -802,7 +826,8 @@ def build() -> Path:
                 ["listener start/stop", "no", "yes", "yes"],
                 ["sessions: list / run / close", "no", "yes", "yes"],
                 ["workflow run / schedule create, pause, delete, run now", "no", "yes", "yes"],
-                ["workflow and schedule lists", "yes", "yes", "yes"],
+                ["target add / update / delete", "no", "yes", "yes"],
+                ["workflow, schedule and target lists", "yes", "yes", "yes"],
             ],
             widths=[86 * mm, 20 * mm, 24 * mm, 24 * mm],
         ),
@@ -841,6 +866,8 @@ def build() -> Path:
             "<font name='Courier'>POST /api/v1/workflows/run</font> (start a workflow job; operator), "
             "<font name='Courier'>/api/v1/schedules[/&lt;id&gt;]</font> (list stays readable; create/update/delete "
             "and execute require operator), "
+            "<font name='Courier'>/api/v1/targets[/&lt;id&gt;]</font> (inventory reads are open to viewers; "
+            "create/update/delete require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
@@ -1095,7 +1122,7 @@ def build() -> Path:
             "profile cannot scan an authorised host and then pivot to an outside one; a refusal exits 2."
         ),
         p(
-            "<b>Schedules</b> make a workflow recurring and survive restarts (schema v8). A schedule stores a "
+            "<b>Schedules</b> make a workflow recurring and survive restarts (schema v9). A schedule stores a "
             "validated snapshot of the workflow, its trigger, an optional target override, an optional scope file "
             "and the persistence flag. Editing the profile later does not silently change what an existing schedule "
             "executes. Enabled schedules run while <font name='Courier'>sentinelsx schedule daemon</font> or the web "
@@ -1131,6 +1158,72 @@ def build() -> Path:
             "  -H 'Content-Type: application/json' \\\n"
             "  -d '{\"name\":\"nightly\",\"profile\":\"full-assessment\",\"trigger_type\":\"interval\",\"interval_minutes\":360}'\n"
             "curl -s -X POST http://127.0.0.1:5000/api/v1/schedules/1/run"
+        ),
+    ]
+
+    # ------------------------------------------- 4.13 target inventory
+    story += [
+        h2("4.13 The target and asset inventory"),
+        p(
+            "Network scans have always recorded the hosts they touched. Schema v9 turns that table into a "
+            "first-class <b>asset inventory</b>: each row carries tags, a business criticality, a lifecycle "
+            "status (<i>active</i>, <i>monitoring</i> or <i>retired</i>), an owner and an update timestamp. "
+            "Scans still create rows automatically; the inventory commands let you curate them and add assets "
+            "before the first scan."
+        ),
+        code(
+            "sentinelsx targets add https://app.example.com --name 'billing api' \\\n"
+            "  --tag prod --tag pci --criticality high --owner alice\n"
+            "sentinelsx targets list --status active --criticality high\n"
+            "sentinelsx targets show --host app.example.com\n"
+            "sentinelsx targets update --id 3 --status retired --clear-owner\n"
+            "sentinelsx targets remove --id 3"
+        ),
+        p(
+            "Hosts are canonicalised to the bare, lower-case hostname or IP; URLs are reduced to their host and "
+            "CIDR ranges are refused because an inventory row is one asset, not a scan specification. Tags are "
+            "lower-cased, sorted, de-duplicated and limited to 20 per target, so tag filters and exports stay "
+            "predictable. Listing adds rollups computed from the canonical tables rather than denormalised "
+            "counters: total and open findings (everything except <i>closed</i> and <i>false_positive</i>), a "
+            "per-severity breakdown, run count, last run time/status and the number of schedules pointing at "
+            "the host."
+        ),
+        p(
+            "Deleting an inventory row is deliberately non-destructive. Its runs keep their history but lose "
+            "the inventory link (<i>target_id</i> becomes NULL) and every finding stays in the database. "
+            "Inventory membership also does not grant authorisation: scope files and signed engagements are "
+            "still enforced by the modules that touch the network."
+        ),
+        p(
+            "<b>Import and export</b> make the inventory shareable. <font name='Courier'>targets export</font> "
+            "writes CSV or JSON without the rollup statistics; <font name='Courier'>targets import</font> "
+            "upserts by host, updates only the non-empty fields in each record and reports skipped rows instead "
+            "of aborting the whole file. JSON may be a bare array or <font name='Courier'>{\"targets\": [...]}</font>; "
+            "CSV needs a <i>host</i> column."
+        ),
+        code(
+            "sentinelsx targets export assets.csv\n"
+            "sentinelsx targets import assets.json --format json\n"
+            "sentinelsx targets list --tag pci --json\n"
+            "sentinelsx targets show --id 3 --json"
+        ),
+        p(
+            "The console mirrors the inventory at <font name='Courier'>/targets</font>: filter by status, "
+            "criticality, tag or free text, add a host, change its lifecycle status, and delete it. Reads are "
+            "available to viewers; mutations require operator or admin. The JSON API is "
+            "<font name='Courier'>GET/POST /api/v1/targets</font> and "
+            "<font name='Courier'>GET/PATCH/DELETE /api/v1/targets/&lt;id&gt;</font>, with the same "
+            "<i>status</i>, <i>criticality</i>, <i>tag</i>, <i>search</i>, <i>limit</i> and <i>offset</i> "
+            "filters as the command. Every create, update, delete, import and export is audited."
+        ),
+        code(
+            "curl -s http://127.0.0.1:5000/api/v1/targets?status=active\n"
+            "curl -s -X POST http://127.0.0.1:5000/api/v1/targets \\\n"
+            "  -H 'Content-Type: application/json' \\\n"
+            "  -d '{\"host\":\"10.0.0.5\",\"tags\":[\"prod\"],\"criticality\":\"high\",\"owner\":\"alice\"}'\n"
+            "curl -s -X PATCH http://127.0.0.1:5000/api/v1/targets/1 \\\n"
+            "  -H 'Content-Type: application/json' -d '{\"status\":\"retired\"}'\n"
+            "curl -s -X DELETE http://127.0.0.1:5000/api/v1/targets/1"
         ),
     ]
 
