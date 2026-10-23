@@ -98,6 +98,77 @@
   </section>
 
   <section class="panel">
+    <h2>Changes since previous run</h2>
+    {% if changes and changes.to_run %}
+    <p class="muted">
+      {% if changes.summary.baseline %}
+      <span class="badge">baseline</span>
+      first recorded run &mdash; <b>{{ changes.summary.new }}</b> finding(s) observed
+      {% else %}
+      compared <a class="finding-link" href="{{ url_for('run_detail', run_id=changes.from_run.id) }}">#{{ changes.from_run.id }}</a>
+      &rarr; <a class="finding-link" href="{{ url_for('run_detail', run_id=changes.to_run.id) }}">#{{ changes.to_run.id }}</a>
+      &middot; new <b>{{ changes.summary.new }}</b>
+      &middot; resolved <b>{{ changes.summary.resolved }}</b>
+      &middot; unchanged <b>{{ changes.summary.unchanged }}</b>
+      {% endif %}
+      &middot; <a class="finding-link" href="{{ url_for('api_v1_target_changes', target_id=target.id) }}">api</a>
+    </p>
+    {% if changes.summary.truncated %}
+    <p><small>Only the first entries of each list are shown; the API keeps the full totals.</small></p>
+    {% endif %}
+    {% if changes.new %}
+    <h3>New findings</h3>
+    <table class="finding-table">
+      <thead>
+        <tr><th>severity</th><th>title</th><th>port</th><th>cvss</th><th>status</th><th>module</th></tr>
+      </thead>
+      <tbody>
+        {% for row in changes.new %}
+        <tr>
+          <td><span class="badge">{{ row.severity }}</span></td>
+          <td>{{ row.title }}
+            <br><a class="finding-link" href="{{ url_for('finding_detail', finding_id=row.id) }}">details</a>
+          </td>
+          <td>{{ row.port if row.port else '&mdash;'|safe }}</td>
+          <td>{% if row.cvss is not none %}{{ '%.1f'|format(row.cvss) }}{% else %}&mdash;{% endif %}</td>
+          <td>{{ row.status }}</td>
+          <td class="mono">{{ row.module or '&mdash;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if changes.resolved %}
+    <h3>Resolved findings</h3>
+    <table class="finding-table">
+      <thead>
+        <tr><th>severity</th><th>title</th><th>port</th><th>cvss</th><th>status</th><th>module</th></tr>
+      </thead>
+      <tbody>
+        {% for row in changes.resolved %}
+        <tr>
+          <td><span class="badge">{{ row.severity }}</span></td>
+          <td>{{ row.title }}
+            <br><a class="finding-link" href="{{ url_for('finding_detail', finding_id=row.id) }}">details</a>
+          </td>
+          <td>{{ row.port if row.port else '&mdash;'|safe }}</td>
+          <td>{% if row.cvss is not none %}{{ '%.1f'|format(row.cvss) }}{% else %}&mdash;{% endif %}</td>
+          <td>{{ row.status }}</td>
+          <td class="mono">{{ row.module or '&mdash;'|safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if not changes.summary.baseline and not changes.summary.new and not changes.summary.resolved %}
+    <p class="muted">The two latest runs observed the same findings.</p>
+    {% endif %}
+    {% else %}
+    <p class="muted">No runs recorded for this exact host, so there is nothing to compare yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
     <h2>Findings</h2>
     {% if findings %}
     <table class="finding-table">

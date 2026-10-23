@@ -12,7 +12,8 @@ This module answers the follow-up questions:
 * **What happened to one asset?** - :func:`target_profile` returns the row plus
   the exact findings, runs and schedules for that host, without relying on
   prefix matching.  :func:`target_trend` turns the run ledger into a
-  chronological series with new/resolved finding counts.
+  chronological series with new/resolved finding counts, and
+  :func:`target_changes` names the findings behind the latest change.
 
 Risk scores are deliberately simple and documented so they can be compared
 between reports: open findings are weighted by severity (critical 10, high 5,
@@ -34,7 +35,7 @@ from sqlalchemy import func
 
 from . import database
 from .database import FindingRecord
-from .findings import SEVERITIES, load_findings
+from .findings import SEVERITIES, SEVERITY_RANK, load_findings
 from .runs import list_runs, parse_timestamp
 from .targets import (
     OPEN_FINDING_STATUSES,
@@ -450,6 +451,90 @@ def target_trend(
     }
 
 
+def _finding_summary(finding: Any) -> dict[str, Any]:
+    """Return the compact, report-safe view used by the change feed."""
+    return {
+        "id": finding.id,
+        "fingerprint": finding.fingerprint,
+        "severity": finding.severity,
+        "title": finding.title,
+        "port": finding.port,
+        "cvss": finding.cvss,
+        "status": finding.status,
+        "module": finding.module,
+        "discovered_at": finding.discovered_at,
+    }
+
+
+def _severity_sort_key(finding: Any) -> tuple[int, str]:
+    return (-SEVERITY_RANK.get(str(finding.severity), 0), str(finding.title))
+
+
+def target_changes(
+    target_id: int,
+    *,
+    limit: int = 100,
+) -> dict[str, Any] | None:
+    """Return named new/resolved findings between the two latest runs.
+
+    The comparison uses finding fingerprints, so a run that re-observes an
+    issue contributes it to ``unchanged``.  When only one run exists the
+    newest run is a baseline and all of its findings are reported as new.
+    Lists are sorted severity-first and capped at *limit* each; the summary
+    keeps the full totals.  Missing ids return ``None``.
+    """
+    target = get_target(int(target_id))
+    if target is None:
+        return None
+    host = str(target["host"])
+    cap = max(1, min(int(limit), 500))
+    runs = list_runs(target=host, limit=2, exact_target=True)
+    to_run = runs[0] if runs else None
+    from_run = runs[1] if len(runs) > 1 else None
+
+    current = load_findings(run_id=int(to_run["id"]), limit=None) if to_run else []
+    previous = (
+        load_findings(run_id=int(from_run["id"]), limit=None) if from_run else []
+    )
+
+    def by_key(items: list[Any]) -> dict[str, Any]:
+        keyed: dict[str, Any] = {}
+        for finding in items:
+            key = str(finding.fingerprint or finding.id)
+            keyed.setdefault(key, finding)
+        return keyed
+
+    current_map = by_key(current)
+    previous_map = by_key(previous)
+    new_items = [
+        finding
+        for key, finding in current_map.items()
+        if key not in previous_map
+    ]
+    resolved_items = [
+        finding
+        for key, finding in previous_map.items()
+        if key not in current_map
+    ]
+    new_items.sort(key=_severity_sort_key)
+    resolved_items.sort(key=_severity_sort_key)
+
+    return {
+        "target": target,
+        "from_run": from_run,
+        "to_run": to_run,
+        "summary": {
+            "baseline": from_run is None,
+            "new": len(new_items),
+            "resolved": len(resolved_items),
+            "unchanged": len(set(current_map) & set(previous_map)),
+            "truncated": len(new_items) > cap or len(resolved_items) > cap,
+        },
+        "new": [_finding_summary(f) for f in new_items[:cap]],
+        "resolved": [_finding_summary(f) for f in resolved_items[:cap]],
+    }
+
+
 def target_profile(
     target_id: int,
     *,
@@ -496,6 +581,7 @@ __all__ = [
     "inventory_summary",
     "risk_score",
     "stale_targets",
+    "target_changes",
     "target_profile",
     "target_trend",
 ]

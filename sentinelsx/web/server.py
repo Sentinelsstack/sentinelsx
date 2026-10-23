@@ -1489,6 +1489,39 @@ def create_app(auth: Any = None) -> Flask:
             }
         )
 
+    @app.get("/api/v1/targets/<int:target_id>/changes")
+    def api_v1_target_changes(target_id: int) -> Any:
+        """Named new/resolved findings between the two latest runs."""
+        from ..core.coverage import target_changes
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "100"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit must be an integer"}),
+                400,
+            )
+        if limit < 1:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit must be at least 1"}),
+                400,
+            )
+        changes = target_changes(target_id, limit=limit)
+        if changes is None:
+            return jsonify({"api": API_VERSION, "error": "no such target"}), 404
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "target": changes["target"],
+                "from_run": changes["from_run"],
+                "to_run": changes["to_run"],
+                "summary": changes["summary"],
+                "new": changes["new"],
+                "resolved": changes["resolved"],
+            }
+        )
+
     @app.patch("/api/v1/targets/<int:target_id>")
     def api_v1_target_update(target_id: int) -> Any:
         """Update inventory metadata (operator/admin)."""
@@ -2069,7 +2102,7 @@ def create_app(auth: Any = None) -> Flask:
     @app.get("/targets/<int:target_id>")
     def target_detail_page(target_id: int) -> Any:
         """Drill-down for one inventory asset (exact-host matching)."""
-        from ..core.coverage import target_profile, target_trend
+        from ..core.coverage import target_changes, target_profile, target_trend
 
         profile = target_profile(target_id)
         if profile is None:
@@ -2082,6 +2115,7 @@ def create_app(auth: Any = None) -> Flask:
             freshness=profile["freshness"],
             days_since_run=profile["days_since_run"],
             trend=target_trend(target_id),
+            changes=target_changes(target_id),
             findings=profile["findings"],
             runs=profile["runs"],
             schedules=profile["schedules"],

@@ -13,7 +13,12 @@ from __future__ import annotations
 
 import os
 
-from ...core.coverage import inventory_summary, stale_targets, target_trend
+from ...core.coverage import (
+    inventory_summary,
+    stale_targets,
+    target_changes,
+    target_trend,
+)
 from ...core.findings import SEVERITIES
 from ...core.targets import (
     TARGET_STATUSES,
@@ -109,6 +114,20 @@ def add_parser(subparsers) -> None:
     trend.add_argument("--json", action="store_true")
     trend.set_defaults(func=run, targets_action="trend")
 
+    changes = action.add_parser(
+        "changes", help="named new/resolved findings since the previous run"
+    )
+    changes.add_argument("--id", type=int, required=True, dest="target_id")
+    changes.add_argument(
+        "--limit",
+        type=int,
+        default=100,
+        metavar="N",
+        help="cap each list at N findings (default 100, max 500)",
+    )
+    changes.add_argument("--json", action="store_true")
+    changes.set_defaults(func=run, targets_action="changes")
+
     show = action.add_parser("show", help="show one inventory row")
     selector = show.add_mutually_exclusive_group(required=True)
     selector.add_argument("--id", type=int, dest="target_id", help="row id")
@@ -186,6 +205,7 @@ def run(args) -> int:
         "summary": _summary,
         "stale": _stale,
         "trend": _trend,
+        "changes": _changes,
         "show": _show,
         "add": _add,
         "update": _update,
@@ -449,6 +469,67 @@ def _trend(args) -> int:
         f"· new {summary['new_findings']}, resolved "
         f"{summary['resolved_findings']} · last run {age}"
     )
+    return 0
+
+
+def _changes(args) -> int:
+    try:
+        data = target_changes(int(args.target_id), limit=int(args.limit))
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(f"could not compare runs: {exc}")
+        return 1
+    if data is None:
+        error("no such target in the inventory")
+        return 1
+
+    if args.json:
+        print_json(data)
+        return 0
+
+    row = data["target"]
+    summary = data["summary"]
+    section(f"Changes since previous run - {row['host']}")
+    if data["to_run"] is None:
+        console.print("[dim]no runs recorded for this exact host[/dim]")
+        return 0
+
+    if summary["baseline"]:
+        console.print(
+            f"[dim]baseline: no previous run, so the {summary['new']} "
+            f"finding(s) from run #{data['to_run']['id']} are all new[/dim]"
+        )
+    else:
+        console.print(
+            f"run #{data['from_run']['id']} -> run #{data['to_run']['id']} "
+            f"· new {summary['new']} · resolved {summary['resolved']} "
+            f"· unchanged {summary['unchanged']}"
+        )
+
+    for label, items, total in (
+        ("New", data["new"], summary["new"]),
+        ("Resolved", data["resolved"], summary["resolved"]),
+    ):
+        if not items:
+            continue
+        print_table(
+            ["Severity", "Title", "Port"],
+            [
+                (
+                    str(item["severity"]).upper(),
+                    item["title"],
+                    item["port"] if item["port"] is not None else "-",
+                )
+                for item in items
+            ],
+            title=f"{label} findings ({total})",
+        )
+    if not summary["new"] and not summary["resolved"]:
+        console.print("[dim]no finding changes between the two latest runs[/dim]")
+    if summary["truncated"]:
+        console.print(
+            f"[dim]lists capped at {max(1, min(int(args.limit), 500))} "
+            "entry/entries; --json keeps the full totals[/dim]"
+        )
     return 0
 
 
