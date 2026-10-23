@@ -1452,7 +1452,8 @@ def build() -> Path:
             ["Area", "Behaviour"],
             [
                 ["Contrast", "Every scheme keeps body text at 4.5:1 or better and control boundaries at 3:1, including the high-contrast scheme and custom accents (the active-tab text is derived automatically to stay readable on its tint)."],
-                ["Keyboard", "The skip link is the first tab stop on every page. Tab/Shift+Tab move through controls; the scheme list uses Arrow keys plus Home/End; Enter or Space selects; Escape closes the panel and returns focus to the Appearance button."],
+                ["Keyboard", "The skip link is the first tab stop on every page and moves focus to the main content when activated (the target is focusable only for that action, so it does not become a stray tab stop). Tab/Shift+Tab move through controls; the scheme list uses Arrow keys plus Home/End; Enter or Space selects; Escape closes the panel and returns focus to the Appearance button."],
+                ["Forms", "Every input, select, textarea and checkbox in the tool forms has a programmatic label; the handler inputs carry explicit aria-labels. Checkboxes and small controls meet the 24px minimum target size."],
                 ["Screen readers", "The Appearance panel is a labelled dialog containing a radio group with announced checked state, a hint and a hex readout of the accent. Scheme and accent changes are announced through a polite live region."],
                 ["Focus", "Links, buttons, inputs and selects keep a visible 2px focus ring; the fixed Appearance control never permanently covers a focused row (pages reserve scroll space at the bottom)."],
                 ["System settings", "Auto (system) follows the operating system's light/dark preference and its \"more contrast\" setting; Windows High Contrast/forced-colors mode keeps control boundaries and the selected scheme visible."],

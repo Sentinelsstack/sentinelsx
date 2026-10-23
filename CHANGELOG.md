@@ -121,8 +121,11 @@ All notable changes to SentinelsX are documented here. The format is based on
   group with roving focus and Arrow/Home/End keys, announces changes through a
   polite live region, shows the accent as a hex value, restores focus when
   closed, and supports `prefers-contrast: more` and forced-colors mode. All
-  pages gained a "Skip to content" link, a labelled primary nav, `aria-current`
-  on the active tab, visible focus indicators, and larger reset/close targets.
+  pages gained a "Skip to content" link (focus is applied on activation so
+  `<main>` stays out of the static tab order), a labelled primary nav,
+  `aria-current` on the active tab, visible focus indicators, programmatic
+  labels for every console form control, 24px checkboxes and handler inputs
+  with accessible names, and larger reset/close targets.
 - **Interface color selection**: every web console page now has a floating
   **Appearance** panel that switches between six color schemes (`auto` follows
   the system preference, plus GitHub Dark, Midnight, Ocean, Light and High
