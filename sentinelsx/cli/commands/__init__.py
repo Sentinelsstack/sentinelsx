@@ -25,11 +25,13 @@ from . import (
     report_cmd,
     runs_cmd,
     scan_cmd,
+    schedule_cmd,
     scope_cmd,
     topology_cmd,
     transform_cmd,
     web_cmd,
     webapp_cmd,
+    workflow_cmd,
 )
 
 #: name -> command module (must expose add_parser/run).
@@ -46,6 +48,8 @@ COMMANDS = {
     "report": report_cmd,
     "findings": findings_cmd,
     "runs": runs_cmd,
+    "workflow": workflow_cmd,
+    "schedule": schedule_cmd,
     "notify": notify_cmd,
     "diff": diff_cmd,
     "ci": ci_cmd,

@@ -84,7 +84,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -291,6 +291,19 @@ def _migration_v6_v7(conn: Any) -> None:
 _MIGRATIONS[6] = _migration_v6_v7
 
 
+def _migration_v7_v8(conn: Any) -> None:
+    """v7 -> v8: persisted workflow schedules.
+
+    Schedules used to live only in the process memory of an APScheduler
+    instance, so they disappeared on restart.  ``create_all`` creates the
+    table on fresh databases; ``checkfirst`` makes the upgrade idempotent.
+    """
+    cast(Table, WorkflowSchedule.__table__).create(bind=conn, checkfirst=True)
+
+
+_MIGRATIONS[7] = _migration_v7_v8
+
+
 def _apply_migrations(engine: Any) -> None:
     """Bring an existing database up to :data:`SCHEMA_VERSION`.
 
@@ -440,6 +453,40 @@ class ApiToken(Base):
     last_used_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="api_tokens")
+
+
+class WorkflowSchedule(Base):
+    """A persisted recurring workflow schedule (schema v8).
+
+    The row is the source of truth; APScheduler jobs are rebuilt from it on
+    every process start.  ``workflow_json`` snapshots the validated workflow
+    at creation time so a later edit to a profile cannot silently change what
+    an existing schedule executes.
+    """
+
+    __tablename__ = "workflow_schedules"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(64), unique=True, nullable=False, index=True)
+    profile = Column(String(128), nullable=False, default="")
+    workflow_json = Column(Text, nullable=False, default="")  # Workflow.to_dict()
+    target = Column(String(255), nullable=False, default="")
+    scope = Column(String(255), nullable=False, default="")
+    trigger_type = Column(String(16), nullable=False, default="daily")
+    hour = Column(Integer, nullable=True)
+    minute = Column(Integer, nullable=True)
+    interval_minutes = Column(Integer, nullable=True)
+    persist = Column(Boolean, nullable=False, default=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=_utcnow)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow)
+    last_run_at = Column(DateTime, nullable=True)
+    last_run_id = Column(Integer, nullable=True)
+    last_status = Column(String(16), nullable=False, default="")
+    last_error = Column(Text, nullable=False, default="")
+
+    creator = relationship("User")
 
 
 class AuditLog(Base):

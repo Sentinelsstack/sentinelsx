@@ -45,6 +45,8 @@ _OPERATOR_PREFIXES = (
     "/api/session/",      # interactive command runs / session close
     "/api/jobs/",         # job cancel
     "/api/v1/findings/",  # triage mutations (reads stay open to viewers)
+    "/api/v1/schedules",  # schedule create/update/delete/run
+    "/api/v1/workflows/", # workflow execution
 )
 
 #: Methods considered CSRF-relevant (cookies ride along on any of them).

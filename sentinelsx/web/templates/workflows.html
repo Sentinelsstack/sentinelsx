@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Workflows</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">workflows</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab active" href="{{ url_for('workflows_page') }}">workflows</a>
+    <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  <section class="panel">
+    <h2>Workflow profiles</h2>
+    <p class="muted">A workflow chains recon, scan, webapp, defensive, report and transform steps. Scheduled runs store a snapshot of the profile; editing the YAML later does not change existing schedules.</p>
+    {% if can_manage %}
+    <form id="workflow-run" class="findings-toolbar">
+      <div class="field">
+        <label for="wf-profile">profile</label>
+        <select id="wf-profile" name="profile">
+          {% for entry in workflows %}
+          <option value="{{ entry.name }}" {% if not entry.valid %}disabled{% endif %}>{{ entry.name }}{% if not entry.valid %} (invalid){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="wf-target">target override</label>
+        <input id="wf-target" type="text" name="target" placeholder="host or URL (optional)">
+      </div>
+      <div class="field">
+        <label for="wf-persist"><input id="wf-persist" type="checkbox" name="persist"> persist findings</label>
+      </div>
+      <div class="field">
+        <label for="wf-scope">scope file</label>
+        <input id="wf-scope" type="text" name="scope" placeholder="scope.yaml (optional)">
+      </div>
+      <button class="run-btn" type="submit">run workflow</button>
+    </form>
+    <p id="wf-result" class="muted"></p>
+    {% endif %}
+    {% if workflows %}
+    <table class="finding-table">
+      <thead><tr><th>name</th><th>source</th><th>steps</th><th>valid</th><th>details</th></tr></thead>
+      <tbody>
+        {% for entry in workflows %}
+        <tr>
+          <td class="mono">{{ entry.name }}</td>
+          <td>{{ entry.source }}</td>
+          <td>{{ entry.steps|join(', ') or '&mdash;'|safe }}</td>
+          <td>{% if entry.valid %}<span class="badge">valid</span>{% else %}<span class="warn">invalid</span>{% endif %}</td>
+          <td class="muted">{{ entry.error or entry.path or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No profiles found. Add YAML files under <code>data/profiles</code>.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. Workflow steps still enforce target scope where configured.</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script>
+const wfForm = document.getElementById("workflow-run");
+if (wfForm) {
+  wfForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const result = document.getElementById("wf-result");
+    result.textContent = "starting...";
+    try {
+      const response = ensureAuth(await fetch("/api/v1/workflows/run", {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          profile: document.getElementById("wf-profile").value,
+          target: document.getElementById("wf-target").value,
+          scope: document.getElementById("wf-scope").value,
+          persist: document.getElementById("wf-persist").checked,
+        }),
+      }));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      result.textContent = `job ${data.job.id} started; follow its output in the console job panel.`;
+    } catch (err) {
+      result.textContent = `could not start workflow: ${err.message || err}`;
+    }
+  });
+}
+</script>
+</body>
+</html>

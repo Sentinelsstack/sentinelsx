@@ -17,6 +17,8 @@
     <a class="tab" href="{{ url_for('index') }}">console</a>
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
     <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
+    <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>
     {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
   </nav>
   {% if auth_role %}

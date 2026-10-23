@@ -11,7 +11,16 @@ from pathlib import Path
 from typing import Any
 
 from .scheduler import Scheduler
-from .workflow import PROFILES_DIR, Step, Workflow, default_full_assessment
+from .workflow import (
+    PERSISTABLE_STEPS,
+    PROFILES_DIR,
+    Step,
+    Workflow,
+    apply_target,
+    default_full_assessment,
+    list_profiles,
+    validate_workflow,
+)
 
 
 class AutomationManager:
@@ -99,10 +108,14 @@ class AutomationManager:
 
 
 __all__ = [
+    "PERSISTABLE_STEPS",
     "PROFILES_DIR",
     "AutomationManager",
     "Scheduler",
     "Step",
     "Workflow",
+    "apply_target",
     "default_full_assessment",
+    "list_profiles",
+    "validate_workflow",
 ]

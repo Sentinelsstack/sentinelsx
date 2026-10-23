@@ -257,7 +257,7 @@ def test_v5_adds_findings_query_indexes(tmp_path) -> None:
             version = conn.execute(
                 text("SELECT version FROM schema_version WHERE id = 1")
             ).scalar()
-        assert version == database.SCHEMA_VERSION == 7
+        assert version == database.SCHEMA_VERSION == 8
         # idempotent: a second init must not fail on existing indexes
         database.init_db(url)
     finally:

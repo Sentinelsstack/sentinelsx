@@ -43,6 +43,36 @@ _FINDINGS_CACHE: dict[str, Any] = {
 }
 _FINDINGS_TTL = 10.0
 
+#: Process-wide workflow scheduler (started by ``sentinelsx web``).
+_SCHEDULER: Any = None
+_SCHEDULER_LOCK = threading.Lock()
+
+
+def start_scheduler() -> Any:
+    """Start the process-wide workflow scheduler (idempotent)."""
+    global _SCHEDULER
+    from ..modules.automation import Scheduler
+
+    with _SCHEDULER_LOCK:
+        if _SCHEDULER is None:
+            _SCHEDULER = Scheduler()
+            _SCHEDULER.start()
+        return _SCHEDULER
+
+
+def shutdown_scheduler() -> None:
+    """Stop the process-wide workflow scheduler (best effort)."""
+    global _SCHEDULER
+    with _SCHEDULER_LOCK:
+        if _SCHEDULER is not None:
+            _SCHEDULER.shutdown()
+            _SCHEDULER = None
+
+
+def get_scheduler() -> Any:
+    """Return the running scheduler, or ``None`` when it was not started."""
+    return _SCHEDULER
+
 
 def _db_stamp() -> tuple[int, int] | None:
     """Fingerprint of the findings database file (``None`` when unavailable)."""
@@ -1014,6 +1044,243 @@ def create_app(auth: Any = None) -> Flask:
             }
         )
 
+    # -- workflow automation (Batch 12) ------------------------------------
+
+    def _automation_allowed() -> bool:
+        """Schedules and workflow execution require operator or admin."""
+        return _role() in (None, "admin", "operator")
+
+    @app.get("/api/v1/workflows")
+    def api_v1_workflows() -> Any:
+        """List workflow profiles and their validation status."""
+        from ..modules.automation import list_profiles
+
+        return jsonify({"api": API_VERSION, "workflows": list_profiles()})
+
+    @app.post("/api/v1/workflows/run")
+    def api_v1_workflow_run() -> Any:
+        """Start a workflow profile as a background job."""
+        if not _automation_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "workflow execution requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"api": API_VERSION, "error": "a JSON object body is required"}), 400
+        profile = str(body.get("profile") or "full-assessment").strip()
+        if not profile:
+            return jsonify({"api": API_VERSION, "error": "profile must not be blank"}), 400
+        target = body.get("target")
+        if target is not None and not isinstance(target, str):
+            return jsonify({"api": API_VERSION, "error": "target must be a string"}), 400
+        target = (target or "").strip()
+        scope = body.get("scope")
+        if scope is not None and not isinstance(scope, str):
+            return jsonify({"api": API_VERSION, "error": "scope must be a string"}), 400
+        scope = (scope or "").strip()
+        persist = bool(body.get("persist", False))
+        from ..modules.automation import AutomationManager, validate_workflow
+
+        try:
+            workflow = AutomationManager().load_profile(profile)
+        except Exception as exc:  # noqa: BLE001 - unknown profile is a user error
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": f"cannot load workflow profile {profile!r}: {exc}",
+                    }
+                ),
+                400,
+            )
+        errors = validate_workflow(workflow)
+        if errors:
+            return (
+                jsonify({"api": API_VERSION, "error": "; ".join(errors)}),
+                400,
+            )
+        argv = ["workflow", "run", "--profile", profile, "--json"]
+        if target:
+            argv.extend(["--target", target])
+        if scope:
+            argv.extend(["--scope", scope])
+        if persist:
+            argv.append("--persist")
+        job = get_job_manager().start("workflow", argv)
+        return jsonify({"api": API_VERSION, "job": job.snapshot()}), 202
+
+    @app.get("/api/v1/schedules")
+    def api_v1_schedules() -> Any:
+        """List persisted workflow schedules."""
+        from ..core.workflows import list_schedules
+
+        try:
+            schedules = list_schedules()
+        except Exception as exc:  # noqa: BLE001
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify(
+            {"api": API_VERSION, "count": len(schedules), "schedules": schedules}
+        )
+
+    @app.post("/api/v1/schedules")
+    def api_v1_schedule_create() -> Any:
+        """Create a persisted workflow schedule."""
+        if not _automation_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "schedule management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"api": API_VERSION, "error": "a JSON object body is required"}), 400
+        profile = str(body.get("profile") or "full-assessment").strip()
+        name = str(body.get("name") or "").strip() or profile
+        target = body.get("target")
+        if target is not None and not isinstance(target, str):
+            return jsonify({"api": API_VERSION, "error": "target must be a string"}), 400
+        scope = body.get("scope")
+        if scope is not None and not isinstance(scope, str):
+            return jsonify({"api": API_VERSION, "error": "scope must be a string"}), 400
+        trigger_type = str(body.get("trigger_type") or "daily").strip().lower()
+        try:
+            hour = int(body.get("hour", 2))
+            minute = int(body.get("minute", 0))
+            interval_minutes = body.get("interval_minutes")
+            interval_minutes = (
+                None if interval_minutes is None else int(interval_minutes)
+            )
+        except (TypeError, ValueError):
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "hour, minute and interval_minutes must be integers",
+                    }
+                ),
+                400,
+            )
+        from ..core.workflows import create_schedule
+        from ..modules.automation import AutomationManager
+
+        try:
+            workflow = AutomationManager().load_profile(profile)
+            row = create_schedule(
+                name,
+                workflow,
+                trigger_type=trigger_type,
+                hour=hour,
+                minute=minute,
+                interval_minutes=interval_minutes,
+                target=target,
+                scope=scope,
+                persist=bool(body.get("persist", True)),
+                enabled=bool(body.get("enabled", True)),
+                actor=_actor(),
+            )
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        except Exception as exc:  # noqa: BLE001 - missing profile/DB errors
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                400,
+            )
+        scheduler = get_scheduler()
+        if scheduler is not None:
+            scheduler.sync_schedule(row["id"])
+        return jsonify({"api": API_VERSION, "schedule": row}), 201
+
+    @app.patch("/api/v1/schedules/<int:schedule_id>")
+    def api_v1_schedule_update(schedule_id: int) -> Any:
+        """Enable or pause a schedule."""
+        if not _automation_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "schedule management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            return (
+                jsonify(
+                    {"api": API_VERSION, "error": "enabled must be a boolean"}
+                ),
+                400,
+            )
+        from ..core.workflows import set_schedule_enabled
+
+        try:
+            row = set_schedule_enabled(
+                schedule_id, bool(body["enabled"]), actor=_actor()
+            )
+        except LookupError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 404
+        scheduler = get_scheduler()
+        if scheduler is not None:
+            scheduler.sync_schedule(schedule_id)
+        return jsonify({"api": API_VERSION, "schedule": row})
+
+    @app.delete("/api/v1/schedules/<int:schedule_id>")
+    def api_v1_schedule_delete(schedule_id: int) -> Any:
+        """Delete a persisted schedule."""
+        if not _automation_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "schedule management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        from ..core.workflows import delete_schedule
+
+        if not delete_schedule(schedule_id, actor=_actor()):
+            return jsonify({"api": API_VERSION, "error": "no such schedule"}), 404
+        scheduler = get_scheduler()
+        if scheduler is not None:
+            scheduler.remove_schedule(schedule_id)
+        return jsonify({"api": API_VERSION, "id": schedule_id, "deleted": True})
+
+    @app.post("/api/v1/schedules/<int:schedule_id>/run")
+    def api_v1_schedule_run(schedule_id: int) -> Any:
+        """Execute a schedule immediately as a background job."""
+        if not _automation_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "schedule execution requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        from ..core.workflows import get_schedule
+
+        if get_schedule(schedule_id) is None:
+            return jsonify({"api": API_VERSION, "error": "no such schedule"}), 404
+        job = get_job_manager().start(
+            "schedule", ["schedule", "run", "--id", str(schedule_id), "--json"]
+        )
+        return jsonify({"api": API_VERSION, "job": job.snapshot()}), 202
+
     @app.get("/api/v1/findings/<finding_id>")
     def api_v1_finding(finding_id: str) -> Any:
         """One finding by id (includes evidence and raw module data)."""
@@ -1423,6 +1690,44 @@ def create_app(auth: Any = None) -> Flask:
             can_audit=_can_audit(),
             auth_role=_role(),
             auth_user=getattr(g, "sx_username", None) if auth else None,
+        )
+
+    @app.get("/workflows")
+    def workflows_page() -> Any:
+        """Browser view of workflow profiles and validation status."""
+        from ..modules.automation import list_profiles
+
+        entries = list_profiles()
+        return render_template(
+            "workflows.html",
+            workflows=entries,
+            can_manage=_automation_allowed(),
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+        )
+
+    @app.get("/schedules")
+    def schedules_page() -> Any:
+        """Browser view and small management surface for schedules."""
+        from ..core.workflows import list_schedules
+        from ..modules.automation import list_profiles
+
+        try:
+            schedules = list_schedules()
+            page_error = ""
+        except Exception as exc:  # noqa: BLE001 - render the page with an error
+            schedules = []
+            page_error = f"{type(exc).__name__}: {exc}"
+        return render_template(
+            "schedules.html",
+            schedules=schedules,
+            workflows=list_profiles(),
+            can_manage=_automation_allowed(),
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+            page_error=page_error,
         )
 
     @app.get("/api/v1/audit")
@@ -1902,10 +2207,16 @@ def run(
         )
     else:
         app = create_app()
-    if ssl_context is not None:
-        app.run(host=host, port=port, debug=False, ssl_context=ssl_context)
-    else:
-        app.run(host=host, port=port, debug=False)
+    # The console is the long-running host for persisted schedules. CLI-only
+    # installations can use `sentinelsx schedule daemon` instead.
+    start_scheduler()
+    try:
+        if ssl_context is not None:
+            app.run(host=host, port=port, debug=False, ssl_context=ssl_context)
+        else:
+            app.run(host=host, port=port, debug=False)
+    finally:
+        shutdown_scheduler()
 
 
 def _maybe_json(text: str) -> Any:

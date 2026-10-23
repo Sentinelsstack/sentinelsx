@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Schedules</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">schedules</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
+    <a class="tab active" href="{{ url_for('schedules_page') }}">schedules</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  {% if page_error %}
+  <div class="panel"><p class="warn">Could not query schedules: {{ page_error }}</p></div>
+  {% endif %}
+
+  {% if can_manage %}
+  <section class="panel">
+    <h2>Create a schedule</h2>
+    <p class="muted">The web console runs enabled schedules in-process. For a headless deployment use <code>sentinelsx schedule daemon</code>. Times are local to the server.</p>
+    <form id="schedule-create" class="findings-toolbar">
+      <div class="field">
+        <label for="sc-name">name</label>
+        <input id="sc-name" type="text" name="name" placeholder="nightly-web">
+      </div>
+      <div class="field">
+        <label for="sc-profile">profile</label>
+        <select id="sc-profile" name="profile">
+          {% for entry in workflows %}
+          <option value="{{ entry.name }}" {% if not entry.valid %}disabled{% endif %}>{{ entry.name }}{% if not entry.valid %} (invalid){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="sc-target">target override</label>
+        <input id="sc-target" type="text" name="target" placeholder="host or URL (optional)">
+      </div>
+      <div class="field">
+        <label for="sc-scope">scope file</label>
+        <input id="sc-scope" type="text" name="scope" placeholder="scope.yaml (optional)">
+      </div>
+      <div class="field">
+        <label for="sc-trigger">trigger</label>
+        <select id="sc-trigger" name="trigger_type">
+          <option value="daily">daily</option>
+          <option value="interval">interval</option>
+        </select>
+      </div>
+      <div class="field" id="sc-daily-field">
+        <label for="sc-time">time (HH:MM)</label>
+        <input id="sc-time" type="text" name="time" value="02:00" placeholder="02:00">
+      </div>
+      <div class="field hidden" id="sc-interval-field">
+        <label for="sc-interval">every (minutes)</label>
+        <input id="sc-interval" type="number" name="interval" min="1" max="10080" value="60">
+      </div>
+      <div class="field">
+        <label><input id="sc-persist" type="checkbox" name="persist" checked> persist findings</label>
+      </div>
+      <button class="run-btn" type="submit">create</button>
+    </form>
+    <p id="sc-result" class="muted"></p>
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Persisted schedules</h2>
+    {% if schedules %}
+    <table class="finding-table">
+      <thead><tr><th>id</th><th>name</th><th>profile</th><th>trigger</th><th>target</th><th>scope</th><th>state</th><th>last run</th><th>next run</th><th>actions</th></tr></thead>
+      <tbody>
+        {% for row in schedules %}
+        <tr>
+          <td class="mono">#{{ row.id }}</td>
+          <td class="mono">{{ row.name }}</td>
+          <td>{{ row.profile }}</td>
+          <td>{{ row.trigger }}</td>
+          <td class="mono">{{ row.target or '&mdash;'|safe }}</td>
+          <td class="mono">{{ row.scope or '&mdash;'|safe }}</td>
+          <td><span class="badge">{{ 'enabled' if row.enabled else 'paused' }}</span></td>
+          <td class="mono">
+            {{ row.last_status or '&mdash;'|safe }}
+            {% if row.last_run_at %}<br><span class="muted">{{ row.last_run_at[:19]|replace('T', ' ') }}</span>{% endif %}
+            {% if row.last_run_id %}<br><a class="finding-link" href="{{ url_for('run_detail', run_id=row.last_run_id) }}">run #{{ row.last_run_id }}</a>{% endif %}
+            {% if row.last_error %}<br><span class="warn">{{ row.last_error }}</span>{% endif %}
+          </td>
+          <td class="mono">{{ (row.next_run or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td>
+            {% if can_manage %}
+            <button class="mini" data-schedule-run="{{ row.id }}">run now</button>
+            <button class="mini" data-schedule-toggle="{{ row.id }}" data-enabled="{{ '1' if row.enabled else '0' }}">{{ 'pause' if row.enabled else 'enable' }}</button>
+            <button class="mini" data-schedule-delete="{{ row.id }}">delete</button>
+            {% else %}<span class="muted">read-only</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No schedules yet.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. Scheduled workflows store no credentials; target scope still applies when configured.</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script>
+const scCreate = document.getElementById("schedule-create");
+const scTrigger = document.getElementById("sc-trigger");
+const scDaily = document.getElementById("sc-daily-field");
+const scInterval = document.getElementById("sc-interval-field");
+if (scTrigger) {
+  scTrigger.addEventListener("change", () => {
+    const daily = scTrigger.value === "daily";
+    scDaily.classList.toggle("hidden", !daily);
+    scInterval.classList.toggle("hidden", daily);
+  });
+}
+
+function scMessage(text, bad) {
+  const el = document.getElementById("sc-result");
+  if (!el) return;
+  el.textContent = text;
+  el.className = bad ? "warn" : "muted";
+}
+
+if (scCreate) {
+  scCreate.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const time = (document.getElementById("sc-time").value || "02:00").split(":");
+    const body = {
+      name: document.getElementById("sc-name").value,
+      profile: document.getElementById("sc-profile").value,
+      target: document.getElementById("sc-target").value,
+      scope: document.getElementById("sc-scope").value,
+      trigger_type: scTrigger.value,
+      hour: parseInt(time[0] || "2", 10),
+      minute: parseInt(time[1] || "0", 10),
+      interval_minutes: parseInt(document.getElementById("sc-interval").value || "60", 10),
+      persist: document.getElementById("sc-persist").checked,
+      enabled: true,
+    };
+    try {
+      const response = ensureAuth(await fetch("/api/v1/schedules", {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify(body),
+      }));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      window.location.reload();
+    } catch (err) {
+      scMessage(`could not create schedule: ${err.message || err}`, true);
+    }
+  });
+}
+
+async function scheduleAction(url, options) {
+  const response = ensureAuth(await fetch(url, {
+    method: options.method || "POST",
+    headers: csrfHeaders(),
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  }));
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+document.querySelectorAll("[data-schedule-run]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    try {
+      const data = await scheduleAction(`/api/v1/schedules/${button.dataset.scheduleRun}/run`, {});
+      scMessage(`job ${data.job.id} started; follow its output in the console job panel.`, false);
+    } catch (err) { scMessage(`could not run: ${err.message || err}`, true); }
+  });
+});
+
+document.querySelectorAll("[data-schedule-toggle]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const enabled = button.dataset.enabled !== "1";
+    try {
+      await scheduleAction(`/api/v1/schedules/${button.dataset.scheduleToggle}`, {
+        method: "PATCH", body: { enabled },
+      });
+      window.location.reload();
+    } catch (err) { scMessage(`could not update: ${err.message || err}`, true); }
+  });
+});
+
+document.querySelectorAll("[data-schedule-delete]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    if (!window.confirm("Delete this schedule? This does not delete its run history.")) return;
+    try {
+      await scheduleAction(`/api/v1/schedules/${button.dataset.scheduleDelete}`, { method: "DELETE" });
+      window.location.reload();
+    } catch (err) { scMessage(`could not delete: ${err.message || err}`, true); }
+  });
+});
+</script>
+</body>
+</html>
