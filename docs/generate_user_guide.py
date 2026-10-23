@@ -606,6 +606,7 @@ def build() -> Path:
                 ["stale", "Assets due for a scan: last run older than --days (default 30) or never scanned"],
                 ["trend --id ID", "Per-run finding counts with new/resolved deltas for one asset (--limit N)"],
                 ["changes --id ID", "Named new/resolved findings between the two latest runs (--limit N)"],
+                ["drift", "Portfolio-wide ranked changes between each asset's latest two runs (--include-retired/--include-unchanged)"],
                 ["show", "One row and its full rollup (--id ID or --host HOST)"],
                 ["add HOST", "Create a row from a host, IP or URL (stored as the bare host)"],
                 ["update --id ID", "Change --name/--ip/--description/--tag/--criticality/--status/--owner"],
@@ -619,13 +620,14 @@ def build() -> Path:
                 "sentinelsx targets stale --days 30\n"
                 "sentinelsx targets trend --id 3 --limit 10\n"
                 "sentinelsx targets changes --id 3\n"
+                "sentinelsx targets drift --limit 20\n"
                 "sentinelsx targets list --status active --criticality high\n"
                 "sentinelsx targets add https://app.example.com --tag prod --tag pci --owner alice\n"
                 "sentinelsx targets update --id 3 --status retired --clear-owner\n"
                 "sentinelsx targets show --host 10.0.0.5 --json\n"
                 "sentinelsx targets import assets.csv && sentinelsx targets export assets.json"
             ],
-            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings; trend, changes and scan-due views use exact-host matching.",
+            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings; trend, changes, drift and scan-due views use exact-host matching.",
         ),
         cmd_ref(
             "notify",
@@ -818,7 +820,7 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
-                ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; open one asset for exact findings/runs/schedules, its finding trend and the latest new/resolved changes; add or retire hosts, tag and own them (mutations need operator)."],
+                ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; see the top portfolio drift between latest runs; open one asset for exact findings/runs/schedules, its finding trend and the latest new/resolved changes; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
@@ -881,7 +883,8 @@ def build() -> Path:
             "<font name='Courier'>/api/v1/targets/stale</font>, "
             "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font>, "
             "<font name='Courier'>/api/v1/targets/&lt;id&gt;/trend</font> and "
-            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/changes</font> (inventory reads are open to viewers; "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/changes</font> and "
+            "<font name='Courier'>/api/v1/targets/drift</font> (inventory reads are open to viewers; "
             "create/update/delete require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
@@ -1359,6 +1362,38 @@ def build() -> Path:
             "and marks truncated output; the JSON endpoint is "
             "<font name='Courier'>GET /api/v1/targets/&lt;id&gt;/changes?limit=100</font>. Like trends and "
             "scan-due views, the feed only uses runs whose target matches the asset host exactly."
+        ),
+    ]
+
+    # ------------------------------------------- 4.17 portfolio drift
+    story += [
+        h2("4.17 Portfolio drift"),
+        p(
+            "The per-asset change feed is useful when you already know which host to inspect. "
+            "<font name='Courier'>sentinelsx targets drift</font> answers the inverse question: across the whole "
+            "inventory, where did the latest pair of runs introduce or resolve findings? It compares every "
+            "non-retired asset with at least one run against its previous run, then ranks the estate by new "
+            "criticals, new highs, total new findings and current open risk."
+        ),
+        code(
+            "sentinelsx targets drift\n"
+            "sentinelsx targets drift --limit 20 --json\n"
+            "curl -s http://127.0.0.1:5000/api/v1/targets/drift"
+        ),
+        p(
+            "Each row shows new/resolved/net counts, the number of new critical/high findings, the last run and a "
+            "<i>baseline</i> badge when only one run exists (all of its findings count as new). Assets with no "
+            "changes are hidden by default; <font name='Courier'>--include-unchanged</font> audits every scanned "
+            "asset, and <font name='Courier'>--include-retired</font> adds retired hosts. Never-scanned assets have "
+            "no runs, so they appear in the scan-due worklist (section 4.15) rather than here."
+        ),
+        p(
+            "The command is capped at <font name='Courier'>--limit</font> (default 100, maximum 500) rows, but the "
+            "summary always reports the whole portfolio: assets considered, assets with runs, assets changed, "
+            "baseline count and the new/resolved/unchanged totals plus the new-severity breakdown. The inventory "
+            "page shows the top ten and links to the JSON endpoint "
+            "<font name='Courier'>GET /api/v1/targets/drift?limit=100</font>. Both surfaces use exact-host matching "
+            "and are readable by viewers."
         ),
     ]
 

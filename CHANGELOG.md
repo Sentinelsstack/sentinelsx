@@ -115,6 +115,15 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Portfolio drift overview**: `sentinelsx targets drift [--include-retired]
+  [--include-unchanged] [--limit 100]` compares every non-retired asset's two
+  latest runs and ranks the estate by new criticals, new highs, total new
+  findings and current risk. `GET /api/v1/targets/drift` serves the same JSON,
+  and the inventory page shows the top ten with new/resolved/net counts and
+  baseline badges. Per-asset change summaries now include `net` and
+  new/resolved severity breakdowns. The table is capped at `--limit` (max 500)
+  while the summary keeps the whole-portfolio totals; no schema change was
+  needed.
 - **Per-asset change feed**: `sentinelsx targets changes --id ID [--limit 100]`
   names the findings that are new or resolved between an asset's two most
   recent exact-host runs, using fingerprints as the comparison key (finding ids
