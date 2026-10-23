@@ -552,6 +552,51 @@ def build() -> Path:
             ],
         ),
         cmd_ref(
+            "workflow",
+            "List, validate, show or execute multi-step workflow profiles (recon -> scan -> webapp -> defensive -> report).",
+            "sentinelsx workflow ACTION [options]",
+            [
+                ["list", "Every built-in and data/profiles profile with validation status"],
+                ["show", "Print one profile as YAML (--profile NAME or --file PATH)"],
+                ["validate", "Check steps and parameters without running anything (exit 2 when invalid)"],
+                ["run", "Execute the workflow and record one workflow run"],
+                ["--target HOST", "Override the target of every target-taking step"],
+                ["--scope PATH", "Engagement scope YAML; checked for every target before the first step"],
+                ["--persist", "Save each step's findings (default: off for manual runs)"],
+                ["--json", "Machine-readable output"],
+            ],
+            [
+                "sentinelsx workflow list\n"
+                "sentinelsx workflow validate --profile full-assessment\n"
+                "sentinelsx workflow run --profile full-assessment --target 10.0.0.5 --scope scope.yaml\n"
+                "sentinelsx workflow run --file nightly.yaml --persist --json"
+            ],
+            note="a scheduled workflow persists findings by default; a manual run only does so with --persist.",
+        ),
+        cmd_ref(
+            "schedule",
+            "Manage persisted recurring workflows: create, inspect, pause, run now, or host the scheduler daemon.",
+            "sentinelsx schedule ACTION [options]",
+            [
+                ["list / show", "List schedules or inspect one (--id ID; --json)"],
+                ["add", "Create a schedule from --profile/--file with --daily HH:MM or --interval MINUTES"],
+                ["--name NAME", "Stable schedule name (default: workflow name; 1-64 safe characters)"],
+                ["--target HOST / --scope PATH", "Target override and engagement scope stored with the schedule"],
+                ["--no-persist / --disabled", "Create without saving findings / start paused"],
+                ["remove / enable / disable", "Delete a schedule or toggle it (--id ID)"],
+                ["run", "Execute a schedule immediately, even when paused (--id ID)"],
+                ["daemon", "Run enabled schedules until Ctrl+C (exit 130)"],
+            ],
+            [
+                "sentinelsx schedule add --profile full-assessment --daily 02:30 --target 10.0.0.5\n"
+                "sentinelsx schedule add --file nightly.yaml --interval 360 --name nightly --scope scope.yaml\n"
+                "sentinelsx schedule list --json\n"
+                "sentinelsx schedule run --id 3\n"
+                "sentinelsx schedule daemon"
+            ],
+            note="schedules are stored in the database (schema v8) and survive restarts; each stores a validated workflow snapshot.",
+        ),
+        cmd_ref(
             "notify",
             "POST high-signal findings to an http(s) webhook for cron/CI alerting. Evidence and raw module payloads are never included.",
             "sentinelsx notify --webhook URL [options]",
@@ -740,6 +785,8 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
+                ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
+                ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
             widths=[40 * mm, None],
         ),
@@ -754,6 +801,8 @@ def build() -> Path:
                 ["background jobs / cancel", "no", "yes", "yes"],
                 ["listener start/stop", "no", "yes", "yes"],
                 ["sessions: list / run / close", "no", "yes", "yes"],
+                ["workflow run / schedule create, pause, delete, run now", "no", "yes", "yes"],
+                ["workflow and schedule lists", "yes", "yes", "yes"],
             ],
             widths=[86 * mm, 20 * mm, 24 * mm, 24 * mm],
         ),
@@ -788,6 +837,10 @@ def build() -> Path:
             "(run history, incl. clean/failed runs and their findings), "
             "<font name='Courier'>/api/v1/runs/storage</font> (storage accounting) and "
             "<font name='Courier'>/api/v1/runs/prune</font> (admin-only retention; dry-run default), "
+            "<font name='Courier'>/api/v1/workflows</font> (profile catalogue) and "
+            "<font name='Courier'>POST /api/v1/workflows/run</font> (start a workflow job; operator), "
+            "<font name='Courier'>/api/v1/schedules[/&lt;id&gt;]</font> (list stays readable; create/update/delete "
+            "and execute require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
             "<font name='Courier'>/api/v1/jobs[/&lt;id&gt;]</font> for background job state and output. "
@@ -1016,6 +1069,68 @@ def build() -> Path:
             "deletes them. Deleting a run only means its findings lose the historical run link (and diff has no "
             "baseline for those old observations); use <font name='Courier'>admin prune</font> separately when the "
             "findings themselves should expire."
+        ),
+    ]
+
+    # ------------------------------------------- 4.12 workflows and schedules
+    story += [
+        h2("4.12 Workflows and scheduled runs"),
+        p(
+            "A <b>workflow</b> chains steps - recon, scan, webapp, defensive, report and transform - and shares one "
+            "context so later steps consume earlier output. Profiles are YAML documents under "
+            "<font name='Courier'>data/profiles</font>; <font name='Courier'>full-assessment</font> (recon -> scan -> "
+            "defensive -> report) is built in. Manage them from the CLI:"
+        ),
+        code(
+            "sentinelsx workflow list\n"
+            "sentinelsx workflow validate --profile full-assessment\n"
+            "sentinelsx workflow run --profile full-assessment --target 10.0.0.5 --scope scope.yaml\n"
+            "sentinelsx workflow run --file nightly.yaml --persist --json"
+        ),
+        p(
+            "<font name='Courier'>workflow run</font> validates the profile first, records one "
+            "<i>workflow</i> run in the ledger and lets each finding-producing step persist through its own module "
+            "adapter. Manual runs are opt-in: pass <font name='Courier'>--persist</font> to save findings. "
+            "<font name='Courier'>--scope PATH</font> checks every target-bearing step before the first probe, so a "
+            "profile cannot scan an authorised host and then pivot to an outside one; a refusal exits 2."
+        ),
+        p(
+            "<b>Schedules</b> make a workflow recurring and survive restarts (schema v8). A schedule stores a "
+            "validated snapshot of the workflow, its trigger, an optional target override, an optional scope file "
+            "and the persistence flag. Editing the profile later does not silently change what an existing schedule "
+            "executes. Enabled schedules run while <font name='Courier'>sentinelsx schedule daemon</font> or the web "
+            "console is running; the daemon is blocking and stops with Ctrl+C (exit 130)."
+        ),
+        code(
+            "sentinelsx schedule add --profile full-assessment --daily 02:30 --target 10.0.0.5 --scope scope.yaml\n"
+            "sentinelsx schedule add --file nightly.yaml --interval 360 --name nightly --no-persist\n"
+            "sentinelsx schedule list\n"
+            "sentinelsx schedule run --id 3        # run now, even if paused\n"
+            "sentinelsx schedule disable --id 3\n"
+            "sentinelsx schedule daemon"
+        ),
+        p(
+            "Scheduled runs persist findings by default and record their outcome (<i>last_status</i>, "
+            "<i>last_error</i>, linked run id and next fire time) on the schedule row. Times are local to the "
+            "scheduler host. A manual <font name='Courier'>schedule run</font> deliberately executes even a paused "
+            "schedule, which makes it useful for testing."
+        ),
+        p(
+            "In the console, <font name='Courier'>/workflows</font> lists profiles with their validation status and "
+            "starts a background run (profile, target override, scope and persist checkbox); "
+            "<font name='Courier'>/schedules</font> creates schedules and offers run/pause/delete actions. Both pages "
+            "are read-only for viewers; mutations require operator or admin. The JSON API mirrors this with "
+            "<font name='Courier'>GET /api/v1/workflows</font>, "
+            "<font name='Courier'>POST /api/v1/workflows/run</font> and "
+            "<font name='Courier'>/api/v1/schedules[/&lt;id&gt;][/run]</font>. Schedules store no credentials and "
+            "audit create/update/delete/run events."
+        ),
+        code(
+            "curl -s http://127.0.0.1:5000/api/v1/workflows\n"
+            "curl -s -X POST http://127.0.0.1:5000/api/v1/schedules \\\n"
+            "  -H 'Content-Type: application/json' \\\n"
+            "  -d '{\"name\":\"nightly\",\"profile\":\"full-assessment\",\"trigger_type\":\"interval\",\"interval_minutes\":360}'\n"
+            "curl -s -X POST http://127.0.0.1:5000/api/v1/schedules/1/run"
         ),
     ]
 

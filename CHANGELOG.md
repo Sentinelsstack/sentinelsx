@@ -115,6 +115,23 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Workflow automation and persisted schedules** (schema v8): the workflow
+  engine is now reachable without writing Python. `sentinelsx workflow
+  list|show|validate|run` lists/validates YAML profiles under `data/profiles`,
+  executes one with an optional `--target` override and records a
+  `module="workflow"` run in the ledger; `--persist` saves each step's findings
+  through the existing per-module adapters, and `--scope PATH` checks every
+  target-bearing step before the first probe (scope refusal exits 2). A new
+  `workflow_schedules` table stores recurring runs with a validated workflow
+  snapshot, trigger (daily HH:MM or interval minutes), target override, scope
+  file, persist flag and last-run metadata, so schedules survive restarts and
+  later profile edits cannot change them silently. `sentinelsx schedule
+  list|show|add|remove|enable|disable|run|daemon` manages the rows and hosts
+  the APScheduler-backed execution; the web console starts the same scheduler
+  and exposes `/workflows`, `/schedules`, `GET/POST /api/v1/workflows[/run]`
+  and `GET/POST/PATCH/DELETE /api/v1/schedules[/<id>][/run]`. Scheduled runs
+  persist findings by default, manual runs do not, and schedule/workflow
+  mutations require operator or admin while reads stay available to viewers.
 - **Run storage accounting and retention**: `sentinelsx admin storage [--json]`
   reports the database size, run/finding counts, linked findings, raw-archive
   size and oldest/newest run; `GET /api/v1/runs/storage` exposes the same
