@@ -46,6 +46,7 @@ _OPERATOR_PREFIXES = (
     "/api/jobs/",         # job cancel
     "/api/v1/findings/",  # triage mutations (reads stay open to viewers)
     "/api/v1/schedules",  # schedule create/update/delete/run
+    "/api/v1/targets",  # target inventory create/update/delete
     "/api/v1/workflows/", # workflow execution
 )
 

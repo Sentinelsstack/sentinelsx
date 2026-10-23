@@ -335,6 +335,6 @@ def test_migration_v6_v7_adds_run_columns_and_backfills(tmp_path) -> None:
                     "SELECT version FROM schema_version WHERE id = 1"
                 )
             ).scalar()
-            assert version == database.SCHEMA_VERSION == 8
+            assert version == database.SCHEMA_VERSION == 9
     finally:
         dispose_engine()

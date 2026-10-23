@@ -84,7 +84,7 @@ def _utcnow() -> datetime:
 
 
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: Migrations keyed by the schema version they upgrade *from*. Each callable
 #: receives a :class:`sqlalchemy.engine.Connection` inside an open transaction.
@@ -304,6 +304,41 @@ def _migration_v7_v8(conn: Any) -> None:
 _MIGRATIONS[7] = _migration_v7_v8
 
 
+def _migration_v8_v9(conn: Any) -> None:
+    """v8 -> v9: target/inventory metadata on the ``targets`` table.
+
+    Network scans have always created target rows; this upgrade makes them a
+    first-class inventory with tags, criticality, lifecycle status, an owner
+    and an update timestamp.  ``create_all`` already produced the final schema
+    on fresh databases, so every column is guarded individually.
+    """
+    inspector = inspect(conn)
+    if not inspector.has_table("targets"):
+        return
+    existing = {col["name"] for col in inspector.get_columns("targets")}
+    new_columns = {
+        "tags": "TEXT NOT NULL DEFAULT ''",
+        "criticality": "VARCHAR(16) NOT NULL DEFAULT 'info'",
+        "status": "VARCHAR(16) NOT NULL DEFAULT 'active'",
+        "owner": "VARCHAR(64)",
+        "updated_at": "DATETIME",
+    }
+    for name, ddl in new_columns.items():
+        if name in existing:
+            continue
+        conn.execute(
+            sqlalchemy_text(f'ALTER TABLE targets ADD COLUMN "{name}" {ddl}')
+        )
+    conn.execute(
+        sqlalchemy_text(
+            "UPDATE targets SET updated_at = created_at WHERE updated_at IS NULL"
+        )
+    )
+
+
+_MIGRATIONS[8] = _migration_v8_v9
+
+
 def _apply_migrations(engine: Any) -> None:
     """Bring an existing database up to :data:`SCHEMA_VERSION`.
 
@@ -506,7 +541,13 @@ class AuditLog(Base):
 
 
 class Target(Base):
-    """A host that has been scanned or assessed."""
+    """A host in the engagement's target inventory.
+
+    Rows are created automatically by network scans and explicitly through the
+    ``targets`` CLI/console, then enriched with tags, criticality, ownership and
+    a lifecycle status.  Inventory rows are metadata only: findings and runs
+    stay canonical, and deleting a target detaches (never deletes) its runs.
+    """
 
     __tablename__ = "targets"
 
@@ -515,8 +556,13 @@ class Target(Base):
     host = Column(String(255), nullable=False, index=True)
     ip = Column(String(45), nullable=True)
     description = Column(Text, nullable=False, default="")
+    tags = Column(Text, nullable=False, default="")
+    criticality = Column(String(16), nullable=False, default="info")
+    status = Column(String(16), nullable=False, default="active")
+    owner = Column(String(64), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, nullable=False, default=_utcnow)
+    updated_at = Column(DateTime, nullable=False, default=_utcnow)
 
     creator = relationship("User", back_populates="targets")
     scans = relationship("Scan", back_populates="target_record", cascade="all, delete-orphan")

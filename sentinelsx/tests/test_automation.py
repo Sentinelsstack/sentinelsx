@@ -69,13 +69,13 @@ def _workflow() -> Workflow:
     )
 
 
-def test_schema_v8_creates_workflow_schedules(db_url) -> None:
-    assert database.SCHEMA_VERSION == 8
+def test_schema_v9_creates_workflow_schedules(db_url) -> None:
+    assert database.SCHEMA_VERSION == 9
     with database.get_session() as session:
         version = session.execute(
             text("SELECT version FROM schema_version WHERE id = 1")
         ).scalar()
-    assert version == 8
+    assert version == 9
     assert "workflow_schedules" in database.Base.metadata.tables
     with database.get_session() as session:
         assert session.query(database.WorkflowSchedule).count() == 0

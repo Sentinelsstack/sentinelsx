@@ -16,6 +16,7 @@
   <nav id="tabs">
     {% for name in forms %}<button class="tab" data-cmd="{{ name }}">{{ name }}</button>{% endfor %}
     <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab" href="{{ url_for('targets_page') }}">targets</a>
     <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
     <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
     <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>

@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SentinelsX Targets</title>
+<link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-img" src="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}" alt="SentinelStack logo">
+    <h1>SentinelsX <span class="tag">targets</span></h1>
+  </div>
+  <nav id="tabs">
+    <a class="tab" href="{{ url_for('index') }}">console</a>
+    <a class="tab" href="{{ url_for('findings_page') }}">findings</a>
+    <a class="tab active" href="{{ url_for('targets_page') }}">targets</a>
+    <a class="tab" href="{{ url_for('runs_page') }}">runs</a>
+    <a class="tab" href="{{ url_for('workflows_page') }}">workflows</a>
+    <a class="tab" href="{{ url_for('schedules_page') }}">schedules</a>
+    {% if can_audit %}<a class="tab" href="{{ url_for('audit_page') }}">audit</a>{% endif %}
+  </nav>
+  {% if auth_role %}
+  <div class="auth-box" style="margin-left:auto;display:flex;gap:.6rem;align-items:center">
+    <span class="muted">{{ auth_user }} &middot; {{ auth_role }}</span>
+  </div>
+  {% endif %}
+</header>
+
+<main class="wide">
+  {% if page_error %}
+  <div class="panel"><p class="warn">Could not query targets: {{ page_error }}</p></div>
+  {% endif %}
+
+  {% if can_manage %}
+  <section class="panel">
+    <h2>Add a target</h2>
+    <p class="muted">Scans create target rows automatically; this form adds an asset ahead of time so it can be tagged and owned. The host is stored as the bare hostname or IP.</p>
+    <form id="target-create" class="findings-toolbar">
+      <div class="field">
+        <label for="t-host">host</label>
+        <input id="t-host" type="text" name="host" placeholder="10.0.0.5 or https://app.example.com" required>
+      </div>
+      <div class="field">
+        <label for="t-name">name</label>
+        <input id="t-name" type="text" name="name" placeholder="billing api">
+      </div>
+      <div class="field">
+        <label for="t-ip">ip</label>
+        <input id="t-ip" type="text" name="ip" placeholder="10.0.0.5 (optional)">
+      </div>
+      <div class="field">
+        <label for="t-criticality">criticality</label>
+        <select id="t-criticality" name="criticality">
+          {% for value in severities %}
+          <option value="{{ value }}" {% if value == 'info' %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="t-status">status</label>
+        <select id="t-status" name="status">
+          {% for value in statuses %}
+          <option value="{{ value }}">{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="t-owner">owner</label>
+        <input id="t-owner" type="text" name="owner" placeholder="alice">
+      </div>
+      <div class="field">
+        <label for="t-tags">tags</label>
+        <input id="t-tags" type="text" name="tags" placeholder="prod, pci">
+      </div>
+      <button class="run-btn" type="submit">add</button>
+    </form>
+    <p id="t-result" class="muted"></p>
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    <h2>Inventory</h2>
+    <form class="findings-toolbar" method="get" action="{{ url_for('targets_page') }}">
+      <div class="field">
+        <label for="t-search">search</label>
+        <input id="t-search" type="text" name="search" value="{{ filters.search or '' }}" placeholder="host, name, owner, tag&hellip;">
+      </div>
+      <div class="field">
+        <label for="t-f-status">status</label>
+        <select id="t-f-status" name="status">
+          <option value="">any</option>
+          {% for value in statuses %}
+          <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="t-f-crit">criticality</label>
+        <select id="t-f-crit" name="criticality">
+          <option value="">any</option>
+          {% for value in severities %}
+          <option value="{{ value }}" {% if filters.criticality == value %}selected{% endif %}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="t-f-tag">tag</label>
+        <input id="t-f-tag" type="text" name="tag" value="{{ filters.tag or '' }}" placeholder="prod">
+      </div>
+      <button class="run-btn" type="submit">filter</button>
+      <a class="mini" href="{{ url_for('targets_page') }}">reset</a>
+    </form>
+    <p class="muted">
+      {{ total }} target(s) match &mdash;
+      {% if targets %}showing {{ offset + 1 }}&ndash;{{ offset + targets|length }}{% else %}nothing to show{% endif %}.
+    </p>
+
+    {% if targets %}
+    <table class="finding-table">
+      <thead>
+        <tr>
+          <th>host</th>
+          <th>name</th>
+          <th>criticality</th>
+          <th>status</th>
+          <th>owner</th>
+          <th>tags</th>
+          <th>findings</th>
+          <th>runs</th>
+          <th>last run</th>
+          {% if can_manage %}<th>actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in targets %}
+        <tr>
+          <td class="mono"><a class="finding-link" href="{{ url_for('findings_page', target=row.host) }}">{{ row.host }}</a>{% if row.ip %}<br><span class="muted mono">{{ row.ip }}</span>{% endif %}</td>
+          <td>{{ row.name or '&mdash;'|safe }}</td>
+          <td><span class="badge">{{ row.criticality }}</span></td>
+          <td>
+            {% if can_manage %}
+            <select class="mini" data-target-status="{{ row.id }}">
+              {% for value in statuses %}
+              <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ value }}</option>
+              {% endfor %}
+            </select>
+            {% else %}<span class="badge">{{ row.status }}</span>{% endif %}
+          </td>
+          <td>{{ row.owner or '&mdash;'|safe }}</td>
+          <td class="mono">{{ row.tags|join(', ') or '&mdash;'|safe }}</td>
+          <td>
+            <a class="finding-link" href="{{ url_for('findings_page', target=row.host) }}">{{ row.stats.findings.total }}</a>
+            <span class="muted">({{ row.stats.findings.open }} open)</span>
+          </td>
+          <td>{{ row.stats.runs.total }}</td>
+          <td class="mono">
+            {% if row.stats.runs.last_run_at %}
+            {{ row.stats.runs.last_run_at[:19]|replace('T', ' ') }}
+            <br><span class="muted">{{ row.stats.runs.last_status or '&mdash;'|safe }}</span>
+            {% else %}&mdash;{% endif %}
+          </td>
+          {% if can_manage %}
+          <td><button class="mini" data-target-delete="{{ row.id }}" data-target-host="{{ row.host }}">delete</button></td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="pager">
+      {% if has_prev %}<a class="tab" href="{{ url_for('targets_page', offset=prev_offset, **query) }}">&larr; previous</a>{% endif %}
+      {% if has_next %}<a class="tab" href="{{ url_for('targets_page', offset=next_offset, **query) }}">next &rarr;</a>{% endif %}
+    </div>
+    {% else %}
+    <p class="muted">No targets yet. Network scans record them automatically, or add one above.</p>
+    {% endif %}
+  </section>
+</main>
+
+<footer>Authorized use only. Inventory rows are metadata: deleting a target detaches its runs but never deletes findings.</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script>
+function targetMessage(text, bad) {
+  const el = document.getElementById("t-result");
+  if (!el) return;
+  el.textContent = text;
+  el.className = bad ? "warn" : "muted";
+}
+
+async function targetAction(url, options) {
+  const response = ensureAuth(await fetch(url, {
+    method: options.method || "POST",
+    headers: csrfHeaders(),
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  }));
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+const targetCreate = document.getElementById("target-create");
+if (targetCreate) {
+  targetCreate.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const tags = document.getElementById("t-tags").value
+      .split(",").map((part) => part.trim()).filter(Boolean);
+    const body = {
+      host: document.getElementById("t-host").value,
+      name: document.getElementById("t-name").value,
+      ip: document.getElementById("t-ip").value,
+      criticality: document.getElementById("t-criticality").value,
+      status: document.getElementById("t-status").value,
+      owner: document.getElementById("t-owner").value,
+      tags,
+    };
+    try {
+      await targetAction("/api/v1/targets", { body });
+      window.location.reload();
+    } catch (err) {
+      targetMessage(`could not add target: ${err.message || err}`, true);
+    }
+  });
+}
+
+document.querySelectorAll("[data-target-status]").forEach((select) => {
+  select.addEventListener("change", async () => {
+    try {
+      await targetAction(`/api/v1/targets/${select.dataset.targetStatus}`, {
+        method: "PATCH", body: { status: select.value },
+      });
+      window.location.reload();
+    } catch (err) { targetMessage(`could not update: ${err.message || err}`, true); }
+  });
+});
+
+document.querySelectorAll("[data-target-delete]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    if (!window.confirm(`Delete ${button.dataset.targetHost} from the inventory? Its runs are detached and its findings are kept.`)) return;
+    try {
+      await targetAction(`/api/v1/targets/${button.dataset.targetDelete}`, { method: "DELETE" });
+      window.location.reload();
+    } catch (err) { targetMessage(`could not delete: ${err.message || err}`, true); }
+  });
+});
+</script>
+</body>
+</html>

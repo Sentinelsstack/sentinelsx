@@ -1281,6 +1281,177 @@ def create_app(auth: Any = None) -> Flask:
         )
         return jsonify({"api": API_VERSION, "job": job.snapshot()}), 202
 
+    # -- target inventory (Batch 13) ---------------------------------------
+
+    def _targets_allowed() -> bool:
+        """Inventory mutations require operator or admin."""
+        return _role() in (None, "admin", "operator")
+
+    @app.get("/api/v1/targets")
+    def api_v1_targets() -> Any:
+        """List the target inventory with findings/runs/schedules rollups."""
+        from ..core.targets import count_targets, list_targets
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "200"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit and offset must be integers"}),
+                400,
+            )
+        limit = max(0, min(limit, 1000))
+        offset = max(0, offset)
+        filters = {
+            "status": args.get("status") or None,
+            "criticality": args.get("criticality") or None,
+            "tag": args.get("tag") or None,
+            "search": args.get("search") or None,
+        }
+        try:
+            targets = list_targets(**filters, limit=limit, offset=offset)
+            total = count_targets(**filters)
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "count": len(targets),
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "targets": targets,
+            }
+        )
+
+    @app.post("/api/v1/targets")
+    def api_v1_target_create() -> Any:
+        """Add one host to the inventory (operator/admin)."""
+        if not _targets_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "target management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"api": API_VERSION, "error": "a JSON object body is required"}), 400
+        host = body.get("host")
+        if not isinstance(host, str) or not host.strip():
+            return jsonify({"api": API_VERSION, "error": "host is required"}), 400
+        for key in ("name", "ip", "description", "owner"):
+            if body.get(key) is not None and not isinstance(body.get(key), str):
+                return jsonify({"api": API_VERSION, "error": f"{key} must be a string"}), 400
+        tags = body.get("tags")
+        if tags is not None and not isinstance(tags, (str, list)):
+            return (
+                jsonify({"api": API_VERSION, "error": "tags must be a string or array"}),
+                400,
+            )
+        from ..core.targets import add_target
+
+        try:
+            row = add_target(
+                host,
+                name=body.get("name"),
+                ip=body.get("ip"),
+                description=str(body.get("description") or ""),
+                tags=tags,
+                criticality=str(body.get("criticality") or "info"),
+                status=str(body.get("status") or "active"),
+                owner=body.get("owner"),
+                actor=_actor(),
+            )
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        except Exception as exc:  # noqa: BLE001
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify({"api": API_VERSION, "target": row}), 201
+
+    @app.get("/api/v1/targets/<int:target_id>")
+    def api_v1_target(target_id: int) -> Any:
+        """One inventory row with its rollups."""
+        from ..core.targets import get_target
+
+        row = get_target(target_id)
+        if row is None:
+            return jsonify({"api": API_VERSION, "error": "no such target"}), 404
+        return jsonify({"api": API_VERSION, "target": row})
+
+    @app.patch("/api/v1/targets/<int:target_id>")
+    def api_v1_target_update(target_id: int) -> Any:
+        """Update inventory metadata (operator/admin)."""
+        if not _targets_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "target management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not body:
+            return (
+                jsonify({"api": API_VERSION, "error": "a non-empty JSON object is required"}),
+                400,
+            )
+        from ..core.targets import update_target
+
+        try:
+            row = update_target(target_id, actor=_actor(), **body)
+        except LookupError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 404
+        except (TypeError, ValueError) as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        except Exception as exc:  # noqa: BLE001
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify({"api": API_VERSION, "target": row})
+
+    @app.delete("/api/v1/targets/<int:target_id>")
+    def api_v1_target_delete(target_id: int) -> Any:
+        """Delete an inventory row; runs are detached, findings are kept."""
+        if not _targets_allowed():
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": "target management requires operator privileges",
+                    }
+                ),
+                403,
+            )
+        from ..core.targets import delete_target
+
+        if not delete_target(target_id, actor=_actor()):
+            return jsonify({"api": API_VERSION, "error": "no such target"}), 404
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "id": target_id,
+                "deleted": True,
+                "runs": "detached",
+                "findings": "kept",
+            }
+        )
+
     @app.get("/api/v1/findings/<finding_id>")
     def api_v1_finding(finding_id: str) -> Any:
         """One finding by id (includes evidence and raw module data)."""
@@ -1727,6 +1898,66 @@ def create_app(auth: Any = None) -> Flask:
             can_audit=_can_audit(),
             auth_role=_role(),
             auth_user=getattr(g, "sx_username", None) if auth else None,
+            page_error=page_error,
+        )
+
+    @app.get("/targets")
+    def targets_page() -> Any:
+        """Browser view and small management surface for the inventory."""
+        from ..core.findings import SEVERITIES
+        from ..core.targets import TARGET_STATUSES, count_targets, list_targets
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "50"))
+            offset = int(args.get("offset", "0"))
+        except ValueError:
+            limit, offset = 50, 0
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        status = args.get("status") or None
+        criticality = args.get("criticality") or None
+        page_error = ""
+        if status and status not in TARGET_STATUSES:
+            page_error = f"unknown target status {status!r}"
+            status = None
+        if criticality and criticality not in SEVERITIES:
+            page_error = f"unknown criticality {criticality!r}"
+            criticality = None
+        filters = {
+            "status": status,
+            "criticality": criticality,
+            "tag": args.get("tag") or None,
+            "search": args.get("search") or None,
+        }
+        try:
+            targets = list_targets(**filters, limit=limit, offset=offset)
+            total = count_targets(**filters)
+        except Exception as exc:  # noqa: BLE001 - render the page with an error
+            targets, total = [], 0
+            page_error = f"{type(exc).__name__}: {exc}"
+        query: dict[str, Any] = {
+            key: value for key, value in filters.items() if value
+        }
+        query["limit"] = limit
+        return render_template(
+            "targets.html",
+            targets=targets,
+            total=total,
+            offset=offset,
+            limit=limit,
+            filters=filters,
+            query=query,
+            statuses=TARGET_STATUSES,
+            severities=SEVERITIES,
+            can_manage=_targets_allowed(),
+            can_audit=_can_audit(),
+            auth_role=_role(),
+            auth_user=getattr(g, "sx_username", None) if auth else None,
+            prev_offset=max(0, offset - limit),
+            next_offset=offset + limit,
+            has_prev=offset > 0,
+            has_next=offset + limit < total,
             page_error=page_error,
         )
 
