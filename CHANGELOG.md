@@ -115,6 +115,19 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Asset coverage, risk ranking and target drill-down**: `sentinelsx targets
+  summary [--json]` and `GET /api/v1/targets/summary` report how many inventory
+  assets have been scanned at least once, how many active assets never have,
+  the lifecycle/criticality mix, open findings by severity across the whole
+  findings table, and hosts with findings but no inventory row. A documented
+  risk score weights open findings (critical 10, high 5, medium 2, low 1,
+  info 0) by asset criticality (1/1/2/3/5) and ranks the top assets; closed and
+  false-positive findings do not contribute. `report --from-db --inventory`
+  embeds the same summary in JSON/HTML/PDF (opt-in, so existing report output
+  is unchanged). The console links each inventory host to `/targets/<id>`
+  (`GET /api/v1/targets/<id>/profile`), which lists the asset's exact findings,
+  runs and schedules - `app.example.com` never mixes in
+  `app.example.com.evil`. Reads stay available to viewers; no new mutations.
 - **Target and asset inventory** (schema v9): the `targets` table is now a
   curated inventory rather than an internal parent for scan rows. Rows carry
   tags (lower-cased, sorted, de-duplicated, max 20), a business criticality

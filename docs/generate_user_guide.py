@@ -598,10 +598,11 @@ def build() -> Path:
         ),
         cmd_ref(
             "targets",
-            "Curate the persisted target/asset inventory: add hosts, tags, criticality, lifecycle status and an owner, then list rollups or import/export the list.",
+            "Curate the persisted target/asset inventory: add hosts, tags, criticality, lifecycle status and an owner, then list rollups, review coverage or import/export the list.",
             "sentinelsx targets ACTION [options]",
             [
                 ["list", "Inventory rows with open/total findings, runs and last run; filter by --status/--criticality/--tag/--search"],
+                ["summary", "Coverage, open findings and the riskiest assets (--json for pipelines)"],
                 ["show", "One row and its full rollup (--id ID or --host HOST)"],
                 ["add HOST", "Create a row from a host, IP or URL (stored as the bare host)"],
                 ["update --id ID", "Change --name/--ip/--description/--tag/--criticality/--status/--owner"],
@@ -611,6 +612,7 @@ def build() -> Path:
                 ["--json", "Machine-readable output"],
             ],
             [
+                "sentinelsx targets summary --json\n"
                 "sentinelsx targets list --status active --criticality high\n"
                 "sentinelsx targets add https://app.example.com --tag prod --tag pci --owner alice\n"
                 "sentinelsx targets update --id 3 --status retired --clear-owner\n"
@@ -737,10 +739,12 @@ def build() -> Path:
                 ["--from-db", "Query persisted findings (honours --target/--module/--severity/--status/--tag/--limit)"],
                 ["--include-triaged", "Keep false_positive/accepted/closed findings (default: excluded)"],
                 ["--title T", "Report title for a --from-db report"],
+                ["--inventory", "Add the asset-inventory coverage section to a --from-db report"],
             ],
             [
                 "sentinelsx report --input scan.json --format html --output report.html\n"
-                "sentinelsx report --from-db --target 10.0.0.5 --format pdf --output client.pdf"
+                "sentinelsx report --from-db --target 10.0.0.5 --format pdf --output client.pdf\n"
+                "sentinelsx report --from-db --inventory --format html --output assets.html"
             ],
             note="a --from-db report records the filters and the number of excluded dismissed findings in its meta block.",
         ),
@@ -808,7 +812,7 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
-                ["Targets", "Browse the asset inventory with findings/runs rollups; add or retire hosts, tag and own them (mutations need operator)."],
+                ["Targets", "Browse the asset inventory with findings/runs rollups and coverage; open one asset for exact findings/runs/schedules; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
@@ -866,7 +870,9 @@ def build() -> Path:
             "<font name='Courier'>POST /api/v1/workflows/run</font> (start a workflow job; operator), "
             "<font name='Courier'>/api/v1/schedules[/&lt;id&gt;]</font> (list stays readable; create/update/delete "
             "and execute require operator), "
-            "<font name='Courier'>/api/v1/targets[/&lt;id&gt;]</font> (inventory reads are open to viewers; "
+            "<font name='Courier'>/api/v1/targets[/&lt;id&gt;]</font> and "
+            "<font name='Courier'>/api/v1/targets/summary</font> / "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font> (inventory reads are open to viewers; "
             "create/update/delete require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
@@ -1224,6 +1230,51 @@ def build() -> Path:
             "curl -s -X PATCH http://127.0.0.1:5000/api/v1/targets/1 \\\n"
             "  -H 'Content-Type: application/json' -d '{\"status\":\"retired\"}'\n"
             "curl -s -X DELETE http://127.0.0.1:5000/api/v1/targets/1"
+        ),
+    ]
+
+    # ------------------------------------------- 4.14 coverage and drill-down
+    story += [
+        h2("4.14 Asset coverage, risk ranking and drill-down"),
+        p(
+            "The inventory answers <i>what do I own?</i>; the coverage view answers <i>how well is it tested?</i> "
+            "and <i>where should I look first?</i>. <font name='Courier'>sentinelsx targets summary</font> aggregates "
+            "every inventory row and prints how many assets have at least one recorded run, how many are active but "
+            "have never been scanned, the lifecycle/criticality mix and open findings by severity. The same data is "
+            "served by <font name='Courier'>GET /api/v1/targets/summary</font>."
+        ),
+        code(
+            "sentinelsx targets summary\n"
+            "sentinelsx targets summary --json\n"
+            "curl -s http://127.0.0.1:5000/api/v1/targets/summary"
+        ),
+        p(
+            "The risk score is intentionally simple and documented so two reports can be compared: each <b>open</b> "
+            "finding contributes critical 10, high 5, medium 2, low 1 and info 0; the sum is multiplied by the asset's "
+            "criticality (info/low 1, medium 2, high 3, critical 5). Closed and false-positive findings do not "
+            "contribute. The summary lists the ten highest-scoring assets."
+        ),
+        p(
+            "Finding totals in the summary cover the <b>whole</b> findings table, not just inventory rows, and hosts "
+            "with findings but no inventory row are reported separately as <i>unknown targets</i>. That makes gaps in "
+            "the inventory visible instead of silently dropping data. Reports can embed the same view with "
+            "<font name='Courier'>report --from-db --inventory</font>; the section is opt-in so existing report output "
+            "and JSON consumers are unchanged."
+        ),
+        code(
+            "sentinelsx report --from-db --inventory --format html --output coverage.html\n"
+            "sentinelsx report --from-db --inventory --target example.com --format pdf --output client.pdf"
+        ),
+        p(
+            "Every inventory host links to <font name='Courier'>/targets/&lt;id&gt;</font> (JSON: "
+            "<font name='Courier'>GET /api/v1/targets/&lt;id&gt;/profile</font>), which shows the asset metadata, its "
+            "risk score and only the findings, runs and schedules for that <b>exact</b> host. Matching is deliberately "
+            "exact: <i>app.example.com</i> never pulls in <i>app.example.com.evil</i>, even though the findings browser "
+            "keeps its historical prefix search. Missing ids return 404."
+        ),
+        code(
+            "curl -s http://127.0.0.1:5000/api/v1/targets/3/profile\n"
+            "# browser: /targets/3"
         ),
     ]
 
