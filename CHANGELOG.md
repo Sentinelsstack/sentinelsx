@@ -115,6 +115,15 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Per-asset change feed**: `sentinelsx targets changes --id ID [--limit 100]`
+  names the findings that are new or resolved between an asset's two most
+  recent exact-host runs, using fingerprints as the comparison key (finding ids
+  when a fingerprint is unavailable). Lists are severity-first and capped at
+  `--limit` (max 500) while the summary keeps the full totals plus a
+  `truncated` flag. A single recorded run is treated as a baseline: all of its
+  findings are new. `GET /api/v1/targets/<id>/changes` serves the same JSON and
+  the asset page renders new/resolved tables with a baseline note. No schema
+  change was needed.
 - **Asset freshness and per-asset finding trends**: `sentinelsx targets stale
   [--days 30] [--include-retired]` lists non-retired assets whose last run is
   older than the threshold, or that never ran, ordered by criticality and

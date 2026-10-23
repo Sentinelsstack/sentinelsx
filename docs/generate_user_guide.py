@@ -605,6 +605,7 @@ def build() -> Path:
                 ["summary", "Coverage, freshness, open findings and the riskiest assets (--json for pipelines)"],
                 ["stale", "Assets due for a scan: last run older than --days (default 30) or never scanned"],
                 ["trend --id ID", "Per-run finding counts with new/resolved deltas for one asset (--limit N)"],
+                ["changes --id ID", "Named new/resolved findings between the two latest runs (--limit N)"],
                 ["show", "One row and its full rollup (--id ID or --host HOST)"],
                 ["add HOST", "Create a row from a host, IP or URL (stored as the bare host)"],
                 ["update --id ID", "Change --name/--ip/--description/--tag/--criticality/--status/--owner"],
@@ -617,13 +618,14 @@ def build() -> Path:
                 "sentinelsx targets summary --json\n"
                 "sentinelsx targets stale --days 30\n"
                 "sentinelsx targets trend --id 3 --limit 10\n"
+                "sentinelsx targets changes --id 3\n"
                 "sentinelsx targets list --status active --criticality high\n"
                 "sentinelsx targets add https://app.example.com --tag prod --tag pci --owner alice\n"
                 "sentinelsx targets update --id 3 --status retired --clear-owner\n"
                 "sentinelsx targets show --host 10.0.0.5 --json\n"
                 "sentinelsx targets import assets.csv && sentinelsx targets export assets.json"
             ],
-            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings; trend/scan-due views use exact-host matching.",
+            note="tags are lower-cased and de-duplicated; deleting a target never deletes findings; trend, changes and scan-due views use exact-host matching.",
         ),
         cmd_ref(
             "notify",
@@ -816,7 +818,7 @@ def build() -> Path:
                 ["Jobs", "Start a long task as a background job; list, poll and cancel it (cancel needs operator)."],
                 ["Listener", "Start/stop a reverse-shell handler from the browser (operator)."],
                 ["Sessions", "See bound sessions, inspect one, run commands inside it, close it (operator)."],
-                ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; open one asset for exact findings/runs/schedules and its finding trend; add or retire hosts, tag and own them (mutations need operator)."],
+                ["Targets", "Browse the asset inventory with findings/runs rollups, coverage and freshness; open one asset for exact findings/runs/schedules, its finding trend and the latest new/resolved changes; add or retire hosts, tag and own them (mutations need operator)."],
                 ["Workflows", "Browse profiles, validate them and start a background run with an optional target/scope (operator)."],
                 ["Schedules", "Create and manage persisted recurring runs; enabled schedules execute while the console runs (operator)."],
             ],
@@ -877,8 +879,9 @@ def build() -> Path:
             "<font name='Courier'>/api/v1/targets[/&lt;id&gt;]</font> and "
             "<font name='Courier'>/api/v1/targets/summary</font>, "
             "<font name='Courier'>/api/v1/targets/stale</font>, "
-            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font> and "
-            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/trend</font> (inventory reads are open to viewers; "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/profile</font>, "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/trend</font> and "
+            "<font name='Courier'>/api/v1/targets/&lt;id&gt;/changes</font> (inventory reads are open to viewers; "
             "create/update/delete require operator), "
             "<font name='Courier'>/api/v1/audit</font> "
             "(operator/admin audit trail + chain verdict) and "
@@ -1324,6 +1327,38 @@ def build() -> Path:
             "<font name='Courier'>GET /api/v1/targets/&lt;id&gt;/trend?limit=20</font>. Both trend and scan-due "
             "views use exact-host matching, so look-alike hostnames never share history. Trends observe the "
             "findings each run produced; current risk scores still come from open findings only (section 4.14)."
+        ),
+    ]
+
+    # ------------------------------------------- 4.16 asset change feed
+    story += [
+        h2("4.16 Named changes between runs"),
+        p(
+            "Trends say <i>how many</i> findings appeared or disappeared; the change feed says <i>which ones</i>. "
+            "<font name='Courier'>sentinelsx targets changes --id 3</font> compares the two most recent runs for "
+            "that exact host and prints two tables: findings observed by the newer run but not the older one "
+            "(<i>new</i>), and findings the older run reported that the newer run no longer does (<i>resolved</i>). "
+            "Comparison uses finding fingerprints, so repeated observations of the same issue are <i>unchanged</i> "
+            "rather than new; if a fingerprint is unavailable the finding id is used instead."
+        ),
+        code(
+            "sentinelsx targets changes --id 3\n"
+            "sentinelsx targets changes --id 3 --limit 25 --json\n"
+            "curl -s http://127.0.0.1:5000/api/v1/targets/3/changes"
+        ),
+        p(
+            "When the asset has only one recorded run the feed runs in <b>baseline</b> mode: every finding in that "
+            "run is listed as new and nothing is resolved. A first scan is therefore useful immediately, without "
+            "inventing a previous state. If the two runs observed the same findings, the feed says so plainly."
+        ),
+        p(
+            "Lists are severity-first (critical to info) and then title, capped at "
+            "<font name='Courier'>--limit</font> (default 100, maximum 500) per list. The summary always carries "
+            "the full <i>new</i>, <i>resolved</i> and <i>unchanged</i> totals plus a <i>truncated</i> flag, so a "
+            "busy host can be paged without losing the real change volume. The asset page renders the same tables "
+            "and marks truncated output; the JSON endpoint is "
+            "<font name='Courier'>GET /api/v1/targets/&lt;id&gt;/changes?limit=100</font>. Like trends and "
+            "scan-due views, the feed only uses runs whose target matches the asset host exactly."
         ),
     ]
 
