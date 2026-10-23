@@ -1344,6 +1344,42 @@ def create_app(auth: Any = None) -> Flask:
             )
         return jsonify({"api": API_VERSION, "summary": summary})
 
+    @app.get("/api/v1/targets/stale")
+    def api_v1_targets_stale() -> Any:
+        """Assets whose last run is older than ``days`` (or missing)."""
+        from ..core.coverage import stale_targets
+
+        args = request.args
+        try:
+            days = int(args.get("days", "30"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "days must be an integer"}),
+                400,
+            )
+        include_retired = str(args.get("include_retired", "")).lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        try:
+            targets = stale_targets(days=days, include_retired=include_retired)
+        except ValueError as exc:
+            return jsonify({"api": API_VERSION, "error": str(exc)}), 400
+        except Exception as exc:  # noqa: BLE001 - surface DB errors as 500
+            return (
+                jsonify({"api": API_VERSION, "error": f"{type(exc).__name__}: {exc}"}),
+                500,
+            )
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "days": days,
+                "count": len(targets),
+                "targets": targets,
+            }
+        )
+
     @app.post("/api/v1/targets")
     def api_v1_target_create() -> Any:
         """Add one host to the inventory (operator/admin)."""
@@ -1418,9 +1454,38 @@ def create_app(auth: Any = None) -> Flask:
                 "api": API_VERSION,
                 "target": profile["target"],
                 "risk_score": profile["risk_score"],
+                "freshness": profile["freshness"],
+                "days_since_run": profile["days_since_run"],
                 "findings": profile["findings"],
                 "runs": profile["runs"],
                 "schedules": profile["schedules"],
+            }
+        )
+
+    @app.get("/api/v1/targets/<int:target_id>/trend")
+    def api_v1_target_trend(target_id: int) -> Any:
+        """Chronological finding trend for one asset (exact host only)."""
+        from ..core.coverage import target_trend
+
+        args = request.args
+        try:
+            limit = int(args.get("limit", "20"))
+        except ValueError:
+            return (
+                jsonify({"api": API_VERSION, "error": "limit must be an integer"}),
+                400,
+            )
+        trend = target_trend(target_id, limit=limit)
+        if trend is None:
+            return jsonify({"api": API_VERSION, "error": "no such target"}), 404
+        return jsonify(
+            {
+                "api": API_VERSION,
+                "target": trend["target"],
+                "freshness": trend["freshness"],
+                "days_since_run": trend["days_since_run"],
+                "summary": trend["summary"],
+                "runs": trend["runs"],
             }
         )
 
@@ -2004,7 +2069,7 @@ def create_app(auth: Any = None) -> Flask:
     @app.get("/targets/<int:target_id>")
     def target_detail_page(target_id: int) -> Any:
         """Drill-down for one inventory asset (exact-host matching)."""
-        from ..core.coverage import target_profile
+        from ..core.coverage import target_profile, target_trend
 
         profile = target_profile(target_id)
         if profile is None:
@@ -2014,6 +2079,9 @@ def create_app(auth: Any = None) -> Flask:
             "target_detail.html",
             target=row,
             risk_score=profile["risk_score"],
+            freshness=profile["freshness"],
+            days_since_run=profile["days_since_run"],
+            trend=target_trend(target_id),
             findings=profile["findings"],
             runs=profile["runs"],
             schedules=profile["schedules"],

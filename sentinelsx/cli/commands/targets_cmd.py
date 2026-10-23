@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-from ...core.coverage import inventory_summary
+from ...core.coverage import inventory_summary, stale_targets, target_trend
 from ...core.findings import SEVERITIES
 from ...core.targets import (
     TARGET_STATUSES,
@@ -76,6 +76,38 @@ def add_parser(subparsers) -> None:
     )
     summary.add_argument("--json", action="store_true")
     summary.set_defaults(func=run, targets_action="summary")
+
+    stale = action.add_parser(
+        "stale", help="assets whose last run is older than --days (or never)"
+    )
+    stale.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        metavar="N",
+        help="consider coverage stale after N days (default 30)",
+    )
+    stale.add_argument(
+        "--include-retired",
+        action="store_true",
+        help="also list retired assets (never-scanned assets are always listed)",
+    )
+    stale.add_argument("--json", action="store_true")
+    stale.set_defaults(func=run, targets_action="stale")
+
+    trend = action.add_parser(
+        "trend", help="per-run finding trend for one asset"
+    )
+    trend.add_argument("--id", type=int, required=True, dest="target_id")
+    trend.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        metavar="N",
+        help="how many recent runs to consider (default 20, max 200)",
+    )
+    trend.add_argument("--json", action="store_true")
+    trend.set_defaults(func=run, targets_action="trend")
 
     show = action.add_parser("show", help="show one inventory row")
     selector = show.add_mutually_exclusive_group(required=True)
@@ -152,6 +184,8 @@ def run(args) -> int:
     handlers = {
         "list": _list,
         "summary": _summary,
+        "stale": _stale,
+        "trend": _trend,
         "show": _show,
         "add": _add,
         "update": _update,
@@ -252,9 +286,20 @@ def _summary(args) -> int:
             ("never scanned", coverage["never_scanned"]),
             ("  of which active", coverage["never_scanned_active"]),
             ("coverage", f"{coverage['percent_scanned']}%"),
+            ("needs a rescan", coverage["needs_scan"]),
             ("targets with open findings", findings["targets_with_open"]),
         ],
         title="coverage",
+    )
+    print_table(
+        ["Freshness", "Targets"],
+        [
+            ("fresh (<= 7d)", coverage["freshness"]["fresh"]),
+            ("aging (<= 30d)", coverage["freshness"]["aging"]),
+            ("stale (> 30d)", coverage["freshness"]["stale"]),
+            ("never scanned", coverage["freshness"]["never"]),
+        ],
+        title="coverage freshness",
     )
     print_table(
         ["Status", "Targets"],
@@ -306,6 +351,104 @@ def _summary(args) -> int:
             "host(s) are not in the inventory "
             "(see `targets summary --json` for the list)"
         )
+    return 0
+
+
+def _stale(args) -> int:
+    try:
+        rows = stale_targets(
+            days=int(args.days),
+            include_retired=bool(args.include_retired),
+        )
+    except ValueError as exc:
+        error(str(exc))
+        return 2
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(f"could not query stale targets: {exc}")
+        return 1
+
+    if args.json:
+        print_json(
+            {"days": int(args.days), "count": len(rows), "targets": rows}
+        )
+        return 0
+
+    section("Scan-due assets")
+    if not rows:
+        console.print(
+            f"[dim]every scannable asset has a run newer than "
+            f"{int(args.days)} day(s)[/dim]"
+        )
+        return 0
+    print_table(
+        ["ID", "Host", "Criticality", "Last run", "Age", "Risk"],
+        [
+            (
+                row["id"],
+                row["host"],
+                (row["criticality"] or "-").upper(),
+                (row["stats"]["runs"]["last_run_at"] or "-")[:10],
+                "never"
+                if row["days_since_run"] is None
+                else f"{row['days_since_run']}d",
+                row["risk_score"],
+            )
+            for row in rows
+        ],
+        title=f"{len(rows)} asset(s) due for a scan",
+    )
+    return 0
+
+
+def _trend(args) -> int:
+    try:
+        data = target_trend(int(args.target_id), limit=int(args.limit))
+    except Exception as exc:  # noqa: BLE001 - surface DB errors
+        error(f"could not build the trend: {exc}")
+        return 1
+    if data is None:
+        error("no such target in the inventory")
+        return 1
+
+    if args.json:
+        print_json(data)
+        return 0
+
+    row = data["target"]
+    summary = data["summary"]
+    section(f"Finding trend - {row['host']}")
+    if not data["runs"]:
+        console.print("[dim]no runs recorded for this exact host[/dim]")
+        return 0
+    print_table(
+        ["Run", "Started", "Status", "Findings", "New", "Resolved"],
+        [
+            (
+                entry["run_id"],
+                (entry["started_at"] or "")[:19].replace("T", " "),
+                entry["status"],
+                entry["findings"],
+                f"+{entry['new_findings']}",
+                f"-{entry['resolved_findings']}",
+            )
+            for entry in data["runs"]
+        ],
+        title=f"{summary['run_count']} run(s), oldest first",
+    )
+    change = summary["change"]
+    sign = "+" if change > 0 else ""
+    days = summary["days_since_run"]
+    age = "never run" if days is None else f"{days} day(s) ago"
+    if summary["run_count"] < 2:
+        comparison = "baseline (no previous run)"
+    else:
+        comparison = f"{sign}{change} vs previous"
+    console.print(
+        f"[bold]{summary['trend']}[/bold] · latest "
+        f"{summary['latest_findings']} finding(s) ({comparison}) "
+        f"· new {summary['new_findings']}, resolved "
+        f"{summary['resolved_findings']} · last run {age}"
+    )
     return 0
 
 

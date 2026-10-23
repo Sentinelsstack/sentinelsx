@@ -139,7 +139,12 @@ def _inventory_story(inventory: dict[str, Any]) -> list:
         ["Scanned at least once", str(coverage.get("scanned", 0))],
         ["Never scanned", str(coverage.get("never_scanned", 0))],
         ["Active but never scanned", str(coverage.get("never_scanned_active", 0))],
+        ["Need a rescan (stale or never)", str(coverage.get("needs_scan", 0))],
         ["Coverage", f"{coverage.get('percent_scanned', 0.0)}%"],
+        ["Fresh (<= 7 days)", str((coverage.get("freshness") or {}).get("fresh", 0))],
+        ["Aging (<= 30 days)", str((coverage.get("freshness") or {}).get("aging", 0))],
+        ["Stale (> 30 days)", str((coverage.get("freshness") or {}).get("stale", 0))],
+        ["Never scanned (freshness)", str((coverage.get("freshness") or {}).get("never", 0))],
         ["Open findings (all hosts)", str(findings.get("open", 0))],
         ["Hosts with findings but no inventory row", str(findings.get("unknown_targets", 0))],
     ]

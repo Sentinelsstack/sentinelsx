@@ -36,6 +36,7 @@
       Asset #{{ target.id }} &middot; name <b>{{ target.name or '&mdash;'|safe }}</b>
       &middot; owner <b>{{ target.owner or '&mdash;'|safe }}</b>
       &middot; risk score <b>{{ risk_score }}</b>
+      &middot; coverage <b>{{ freshness }}</b>{% if days_since_run is not none %} ({{ days_since_run }} day(s) since the last run){% endif %}
       &middot; <a class="finding-link" href="{{ url_for('targets_page') }}">back to inventory</a>
       &middot; <a class="finding-link" href="{{ url_for('api_v1_target_profile', target_id=target.id) }}">api</a>
     </p>
@@ -56,6 +57,44 @@
       &middot; last run <span class="mono">{{ target.stats.runs.last_run_at[:19]|replace('T', ' ') }}</span>
       {% endif %}
     </p>
+  </section>
+
+  <section class="panel">
+    <h2>Finding trend</h2>
+    {% if trend and trend.runs %}
+    <p class="muted">
+      <span class="badge">{{ trend.summary.trend }}</span>
+      latest <b>{{ trend.summary.latest_findings }}</b> finding(s)
+      {% if trend.summary.run_count > 1 %}({{ '%+d'|format(trend.summary.change) }} vs previous run){% else %}(baseline){% endif %}
+      &middot; new <b>{{ trend.summary.new_findings }}</b>
+      &middot; resolved <b>{{ trend.summary.resolved_findings }}</b>
+      &middot; peak <b>{{ trend.summary.peak_findings }}</b>
+      &middot; <a class="finding-link" href="{{ url_for('api_v1_target_trend', target_id=target.id) }}">api</a>
+    </p>
+    <table class="finding-table">
+      <thead>
+        <tr><th>run</th><th>started</th><th>status</th><th>findings</th><th>critical</th><th>high</th><th>new</th><th>resolved</th></tr>
+      </thead>
+      <tbody>
+        {% for entry in trend.runs %}
+        <tr>
+          <td class="mono"><a class="finding-link" href="{{ url_for('run_detail', run_id=entry.run_id) }}">#{{ entry.run_id }}</a></td>
+          <td class="mono">{{ (entry.started_at or '')[:19]|replace('T', ' ') or '&mdash;'|safe }}</td>
+          <td><span class="badge">{{ entry.status }}</span></td>
+          <td>{{ entry.findings }}</td>
+          <td>{{ entry.by_severity.critical }}</td>
+          <td>{{ entry.by_severity.high }}</td>
+          <td>+{{ entry.new_findings }}</td>
+          <td>-{{ entry.resolved_findings }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p><small>Runs are shown oldest first. "New"/"resolved" compare fingerprints with the
+    previous run in this window, so the first row is a baseline.</small></p>
+    {% else %}
+    <p class="muted">No runs recorded for this exact host, so there is no trend yet.</p>
+    {% endif %}
   </section>
 
   <section class="panel">

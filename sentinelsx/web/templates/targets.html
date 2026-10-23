@@ -88,10 +88,12 @@
       <b>{{ summary.targets.total }}</b> asset(s) &middot;
       <b>{{ summary.coverage.percent_scanned }}%</b> scanned at least once &middot;
       <b>{{ summary.coverage.never_scanned_active }}</b> active but never scanned &middot;
+      <b>{{ summary.coverage.needs_scan }}</b> need a rescan &middot;
       <b>{{ summary.findings.open }}</b> open finding(s) across
       <b>{{ summary.findings.targets_with_open }}</b> asset(s);
       <b>{{ summary.findings.unknown_targets }}</b> finding host(s) are not in the inventory.
       <a class="finding-link" href="{{ url_for('api_v1_targets_summary') }}">api</a>
+      &middot; <a class="finding-link" href="{{ url_for('api_v1_targets_stale') }}">scan-due api</a>
     </p>
     {% endif %}
     <form class="findings-toolbar" method="get" action="{{ url_for('targets_page') }}">

@@ -85,11 +85,16 @@ _TEMPLATE = Template(r"""<!DOCTYPE html>
       <div class="stat"><b>{{ inv.targets.total }}</b><span>Inventory Targets</span></div>
       <div class="stat"><b>{{ inv.coverage.percent_scanned }}%</b><span>Scanned</span></div>
       <div class="stat"><b>{{ inv.coverage.never_scanned_active }}</b><span>Active, Never Scanned</span></div>
+      <div class="stat"><b>{{ inv.coverage.needs_scan }}</b><span>Need A Rescan</span></div>
       <div class="stat"><b>{{ inv.findings.open }}</b><span>Open Findings</span></div>
       <div class="stat"><b>{{ inv.findings.unknown_targets }}</b><span>Hosts Not In Inventory</span></div>
     </div>
-    <p><small>Coverage counts assets with at least one recorded run. Findings in this
-    section cover the whole database, including hosts outside the report filters.</small></p>
+    <p><small>Coverage counts assets with at least one recorded run. Freshness:
+    {{ inv.coverage.freshness.fresh }} fresh (&le;7d),
+    {{ inv.coverage.freshness.aging }} aging (&le;30d),
+    {{ inv.coverage.freshness.stale }} stale (&gt;30d),
+    {{ inv.coverage.freshness.never }} never scanned. Findings in this section
+    cover the whole database, including hosts outside the report filters.</small></p>
     {% if inv.top_targets %}
     <table>
       <tr><th>Host</th><th>Criticality</th><th>Status</th><th>Open</th><th>Critical</th><th>High</th><th>Risk</th><th>Last Run</th></tr>
