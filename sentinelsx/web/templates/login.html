@@ -6,6 +6,7 @@
   <title>SentinelsX Console &mdash; Sign in</title>
   <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='sentinelsstack_logo.jpg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <style>
     body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
     .login-card {
@@ -14,7 +15,7 @@
     }
     .login-card label { display: block; margin-bottom: .25rem; font-weight: 600; }
     .login-card input { width: 100%; box-sizing: border-box; }
-    .login-error { color: #ff6b6b; font-weight: 600; }
+    .login-error { color: var(--red); font-weight: 600; }
     .login-hint { opacity: .65; font-size: .85rem; }
   </style>
 </head>
