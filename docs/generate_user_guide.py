@@ -1439,6 +1439,35 @@ def build() -> Path:
         ),
     ]
 
+    # ------------------------------------------- 4.19 accessibility
+    story += [
+        h2("4.19 Accessibility"),
+        p(
+            "The console targets <b>WCAG 2.1 AA</b> and the matching WCAG 2.2 criteria for the "
+            "areas it controls directly: color contrast, keyboard operation, focus visibility and "
+            "assistive-technology semantics. The color schemes added in section 4.18 were audited "
+            "against those thresholds."
+        ),
+        table(
+            ["Area", "Behaviour"],
+            [
+                ["Contrast", "Every scheme keeps body text at 4.5:1 or better and control boundaries at 3:1, including the high-contrast scheme and custom accents (the active-tab text is derived automatically to stay readable on its tint)."],
+                ["Keyboard", "The skip link is the first tab stop on every page. Tab/Shift+Tab move through controls; the scheme list uses Arrow keys plus Home/End; Enter or Space selects; Escape closes the panel and returns focus to the Appearance button."],
+                ["Screen readers", "The Appearance panel is a labelled dialog containing a radio group with announced checked state, a hint and a hex readout of the accent. Scheme and accent changes are announced through a polite live region."],
+                ["Focus", "Links, buttons, inputs and selects keep a visible 2px focus ring; the fixed Appearance control never permanently covers a focused row (pages reserve scroll space at the bottom)."],
+                ["System settings", "Auto (system) follows the operating system's light/dark preference and its \"more contrast\" setting; Windows High Contrast/forced-colors mode keeps control boundaries and the selected scheme visible."],
+                ["Zoom and targets", "The panel scrolls inside the viewport on short or zoomed displays, and its options and close/reset buttons meet the 24px minimum target size."],
+            ],
+            widths=[33 * mm, None],
+        ),
+        p(
+            "Contrast ratios for all six schemes are enforced by <font name='Courier'>sentinelsx/tests/test_web_theme.py</font>, "
+            "so a palette change that drops below AA fails the test suite. Automated checks cannot cover every "
+            "assistive-technology combination: when changing the interface, also spot-check with a screen reader and "
+            "browser zoom (up to 400%)."
+        ),
+    ]
+
     # --------------------------------------------------------- 5. security
     story += [
         h1("5. Scope, engagements and hardened mode"),
