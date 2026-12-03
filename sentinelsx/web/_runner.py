@@ -39,7 +39,10 @@ def run_cli_args(argv: list[str]) -> tuple[int, str]:
     code = 0
     try:
         with output_sink(out_buf):
-            result = main(argv)
+            # The web layer has already authorised this request against
+            # ``core.auth.COMMAND_MIN_ROLE``; re-checking here would also let
+            # a developer's local CLI session affect GUI requests.
+            result = main(argv, enforce_roles=False)
             if result is not None:
                 code = int(result)
     except SystemExit as exc:  # argparse errors exit the process

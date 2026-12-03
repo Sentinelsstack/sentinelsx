@@ -17,14 +17,16 @@ import contextvars
 import datetime
 import functools
 import hashlib
+import json
 from collections.abc import Callable
 from typing import Any
 
 import bcrypt
 import jwt
 
+from . import database
 from .database import Session, User, get_session
-from .utils import VALID_ROLES
+from .utils import VALID_ROLES, data_path, restrict_permissions
 
 #: Ordered role hierarchy (higher = more privilege).
 ROLE_LEVEL = {"viewer": 1, "operator": 2, "admin": 3}
@@ -259,3 +261,278 @@ def record_session(
     finally:
         if owns_session:
             s.close()
+
+
+# -- session revocation ----------------------------------------------------
+
+
+def revoke_session(token: str, session: Any = None) -> bool:
+    """Mark the stored session for *token* as revoked.
+
+    Returns ``True`` when a session row existed (and is now revoked).  The
+    token is matched by its SHA-256 digest, exactly as stored at login.
+    """
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    owns_session = session is None
+    s = session or get_session()
+    try:
+        row = s.query(Session).filter_by(token=digest).first()
+        if row is None:
+            return False
+        if not row.revoked:
+            row.revoked = True
+            s.commit()
+        return True
+    finally:
+        if owns_session:
+            s.close()
+
+
+def session_is_active(token: str, session: Any = None) -> bool:
+    """Return ``True`` when *token* is not revoked and its session is live.
+
+    A token without a stored session row is accepted (legacy logins and the
+    best-effort session write in :func:`record_session`); the JWT signature and
+    expiry remain the authoritative check in that case.
+    """
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    owns_session = session is None
+    s = session or get_session()
+    try:
+        row = s.query(Session).filter_by(token=digest).first()
+        if row is None:
+            return True
+        if row.revoked:
+            return False
+        expires = row.expires_at
+        if expires is not None:
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=datetime.timezone.utc)
+            if expires <= datetime.datetime.now(datetime.timezone.utc):
+                return False
+        return True
+    finally:
+        if owns_session:
+            s.close()
+
+
+# -- command authorisation -------------------------------------------------
+
+
+#: Minimum role required to run each CLI command.  This is the single source of
+#: truth shared by the CLI dispatcher (:mod:`sentinelsx.cli.main`) and the web
+#: console (:mod:`sentinelsx.web.auth`).  Commands absent from the mapping are
+#: unrestricted (plugins may register their own).
+COMMAND_MIN_ROLE: dict[str, str] = {
+    "auth": "viewer",
+    "recon": "operator",
+    "scan": "operator",
+    "webapp": "operator",
+    "exploit": "operator",
+    "payload": "operator",
+    "handler": "operator",
+    "password": "viewer",
+    "transform": "viewer",
+    "defensive": "operator",
+    "report": "viewer",
+    "findings": "viewer",
+    "runs": "viewer",
+    "workflow": "operator",
+    "schedule": "operator",
+    "targets": "operator",
+    "notify": "operator",
+    "diff": "viewer",
+    "ci": "operator",
+    "config": "viewer",
+    "scope": "operator",
+    "admin": "admin",
+    "web": "operator",
+    "plugins": "viewer",
+    "topology": "viewer",
+    "repl": "operator",
+}
+
+
+def can_run_command(role: str, command: str) -> bool:
+    """True when *role* is allowed to run *command*.
+
+    Admins satisfy every role; operators satisfy ``operator`` and ``viewer``;
+    viewers only satisfy ``viewer``.
+    """
+    required = COMMAND_MIN_ROLE.get(command)
+    if required is None:
+        return True
+    return ROLE_LEVEL.get(role, 0) >= ROLE_LEVEL[required]
+
+
+# -- JWT signing secret ----------------------------------------------------
+
+
+def resolve_jwt_secret(vault_password: str | None = None) -> str:
+    """Return the JWT signing secret (vault-provisioned or local fallback).
+
+    When a vault master password is supplied the secret comes from the vault
+    (``jwt_secret``, generated on first use); otherwise a local development
+    key ``config/jwt.key`` is generated once so sessions survive restarts.
+    """
+    from .config import Vault
+    from .crypto import generate_secret
+
+    if vault_password:
+        vault_file = data_path("config", "vault.enc")
+        if vault_file.exists():
+            vault = Vault(vault_file)
+            if vault.unlock(vault_password):
+                secret = vault.get("jwt_secret")
+                if secret is None:
+                    secret = generate_secret().hex()
+                    vault.set("jwt_secret", secret)
+                return str(secret)
+            # A supplied but unusable master password must not silently fall
+            # back to a different signing key.
+            raise ValueError(
+                "cannot unlock the vault: "
+                + (vault.last_error or "wrong master password")
+            )
+
+    key_file = data_path("config", "jwt.key")
+    if key_file.exists():
+        return key_file.read_text(encoding="utf-8").strip()
+    secret = generate_secret().hex()
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_text(secret, encoding="utf-8")
+    restrict_permissions(key_file)
+    return secret
+
+
+# -- local CLI session -----------------------------------------------------
+
+
+#: File (under the runtime config dir) holding the local CLI login session.
+CLI_SESSION_FILE = "cli_session.json"
+
+
+def cli_session_path():
+    """Return the path of the stored CLI session file."""
+    return data_path("config", CLI_SESSION_FILE)
+
+
+def save_cli_session(
+    token: str,
+    username: str,
+    role: str,
+    expires_at: datetime.datetime,
+):
+    """Persist the local CLI session (owner-only permissions)."""
+    path = cli_session_path()
+    payload = {
+        "token": token,
+        "username": username,
+        "role": role,
+        "expires_at": expires_at.isoformat(),
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    restrict_permissions(path)
+    return path
+
+
+def load_cli_session() -> User | None:
+    """Return the user behind the stored CLI session, or ``None``.
+
+    The session token is re-verified (signature, expiry, revocation) and the
+    account is reloaded so deactivations and role changes take effect on the
+    next command.  On success the user is installed as the context user.
+    """
+    path = cli_session_path()
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        token = str(payload.get("token") or "")
+    except (OSError, ValueError):
+        return None
+    if not token:
+        return None
+    try:
+        claims = verify_token(token, resolve_jwt_secret())
+        user_id = int(str(claims.get("sub", "0")))
+    except (jwt.PyJWTError, TypeError, ValueError):
+        return None
+    if database.SessionLocal is None:
+        # A fresh CLI process starts without a database handle.  The session
+        # file is proof that this user logged in, so open the application
+        # database to re-check the account and its revocation state.  Returning
+        # ``None`` here would silently skip the role check in
+        # :func:`sentinelsx.cli.main._enforce_roles`.
+        try:
+            database.init_db()
+        except Exception:  # noqa: BLE001 - an unusable DB must not grant access
+            return None
+    s = get_session()
+    try:
+        user = s.query(User).filter_by(id=user_id).first()
+    finally:
+        s.close()
+    if user is None or not user.is_active:
+        return None
+    if not session_is_active(token):
+        return None
+    set_current_user(user)
+    return user
+
+
+def clear_cli_session() -> bool:
+    """Revoke and delete the stored CLI session.
+
+    Returns ``True`` when a session file existed and was removed.
+    """
+    path = cli_session_path()
+    removed = False
+    if path.exists():
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            token = str(payload.get("token") or "")
+            if token:
+                if database.SessionLocal is None:
+                    try:
+                        database.init_db()
+                    except Exception:  # noqa: BLE001 - still delete the file
+                        pass
+                if database.SessionLocal is not None:
+                    revoke_session(token)
+        except (OSError, ValueError):
+            pass
+        try:
+            path.unlink()
+            removed = True
+        except OSError:
+            pass
+    set_current_user(None)
+    return removed
+
+
+def cli_login(username: str, password: str) -> User:
+    """Authenticate *username* and persist a local CLI session.
+
+    Raises:
+        PermissionError: If the credentials are wrong.
+    """
+    if database.SessionLocal is None:
+        database.init_db()
+    user = authenticate(username, password)
+    if user is None:
+        raise PermissionError("invalid credentials")
+    secret = resolve_jwt_secret()
+    token = generate_token(int(user.id), str(user.role), secret)
+    expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+        hours=TOKEN_EXPIRY_HOURS
+    )
+    record_session(int(user.id), token, expires_at)
+    save_cli_session(token, str(user.username), str(user.role), expires_at)
+    set_current_user(user)
+    return user
+
+
+def cli_logout() -> bool:
+    """Clear the local CLI session (see :func:`clear_cli_session`)."""
+    return clear_cli_session()

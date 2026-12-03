@@ -20,6 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent  # .../sentinelsx
 PROJECT_ROOT = PACKAGE_ROOT.parent  # the parent dir holding the package
 
@@ -30,3 +32,31 @@ if str(PROJECT_ROOT) not in sys.path:
 _TEST_RUNTIME = Path(tempfile.mkdtemp(prefix="sentinelsx_runtime_"))
 os.environ.setdefault("SENTINELSX_DATA_DIR", str(_TEST_RUNTIME))
 atexit.register(shutil.rmtree, _TEST_RUNTIME, True)
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_throttle():
+    """Clear process-global auth state between tests.
+
+    A persisted CLI session (``sentinelsx auth login``) would make unrelated
+    CLI tests run under someone else's role, and the ambient ``current_user``
+    context variable would leak into the next test.
+    """
+    try:
+        from sentinelsx.core.auth import cli_session_path, set_current_user
+    except Exception:  # pragma: no cover - core deps always present in tests
+        yield
+        return
+
+    def _clean() -> None:
+        set_current_user(None)
+        path = cli_session_path()
+        if path.exists():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    _clean()
+    yield
+    _clean()

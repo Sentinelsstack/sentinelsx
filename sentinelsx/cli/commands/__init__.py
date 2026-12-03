@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from . import (
     admin_cmd,
+    auth_cmd,
     ci_cmd,
     config_cmd,
     defensive_cmd,
@@ -37,6 +38,7 @@ from . import (
 
 #: name -> command module (must expose add_parser/run).
 COMMANDS = {
+    "auth": auth_cmd,
     "recon": recon_cmd,
     "scan": scan_cmd,
     "webapp": webapp_cmd,

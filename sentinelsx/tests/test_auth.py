@@ -6,13 +6,17 @@ import jwt
 import pytest
 
 from sentinelsx.core.auth import (
+    COMMAND_MIN_ROLE,
     authenticate,
+    can_run_command,
     create_user,
     deactivate_user,
     generate_token,
     hash_password,
     record_session,
     require_role,
+    revoke_session,
+    session_is_active,
     set_current_user,
     validate_role,
     verify_password,
@@ -122,3 +126,62 @@ def test_require_role_enforces_hierarchy():
     set_current_user(None)
     with pytest.raises(PermissionError):
         viewer_action()
+
+
+# -- session revocation / active check -------------------------------------
+
+
+def test_revoke_session_marks_row():
+    token = "revocable.token.abc123"
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    record_session(1, token, expires)
+
+    assert session_is_active(token) is True
+    assert revoke_session(token) is True
+    assert session_is_active(token) is False
+
+
+def test_revoke_session_idempotent():
+    token = "double.revoke.token"
+    record_session(1, token, datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1))
+
+    assert revoke_session(token) is True
+    # second call returns True (row exists, already revoked)
+    assert revoke_session(token) is True
+    assert session_is_active(token) is False
+
+
+def test_revoke_unknown_token():
+    assert revoke_session("no-such-token") is False
+    assert session_is_active("no-such-token") is True  # no row => accepted
+
+
+def test_session_is_active_expired():
+    token = "expired.session.token"
+    past = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+    record_session(1, token, past)
+
+    assert session_is_active(token) is False
+
+
+# -- RBAC command map -----------------------------------------------------
+
+
+def test_can_run_command_admin():
+    for cmd in COMMAND_MIN_ROLE:
+        assert can_run_command("admin", cmd) is True, f"admin should be able to run {cmd}"
+
+
+def test_can_run_command_viewer():
+    viewer_locked = []
+    for cmd, role in COMMAND_MIN_ROLE.items():
+        result = can_run_command("viewer", cmd)
+        expected = role == "viewer"
+        if result != expected:
+            viewer_locked.append(cmd)
+    assert not viewer_locked, f"viewer commands mis-classified: {viewer_locked}"
+
+
+def test_can_run_command_unknown_command():
+    assert can_run_command("viewer", "nonexistent") is True
+    assert can_run_command("operator", "nonexistent") is True
