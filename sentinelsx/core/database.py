@@ -83,6 +83,24 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+#: Allowed shape for identifiers interpolated into DDL (defence in depth:
+#: column names come from static migration maps, never from user input).
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+
+
+def _safe_identifier(name: str) -> str:
+    """Validate a SQL identifier used in DDL (raises ``ValueError``).
+
+    SQLite cannot bind identifiers as parameters, so migrations quote them.
+    Restricting the shape to ``[A-Za-z_][A-Za-z0-9_]*`` guarantees that no
+    injection is possible even if a future migration map is ever populated
+    from a less trusted source.
+    """
+    if not _IDENTIFIER_RE.match(name):
+        raise ValueError(f"unsafe SQL identifier: {name!r}")
+    return name
+
+
 #: Current schema version. Bump when appending to :data:`_MIGRATIONS`.
 SCHEMA_VERSION = 9
 
@@ -165,9 +183,11 @@ def _migration_v3_v4(conn: Any) -> None:
     for name, ddl in new_columns.items():
         if name in existing:
             continue
-        # ``references`` is a SQL keyword: quote the identifier explicitly
+        # ``references`` is a SQL keyword: quote the identifier explicitly.
+        # The name is validated (DDL identifiers cannot be bound).
+        column = _safe_identifier(name)
         conn.execute(
-            sqlalchemy_text(f'ALTER TABLE findings ADD COLUMN "{name}" {ddl}')
+            sqlalchemy_text(f'ALTER TABLE findings ADD COLUMN "{column}" {ddl}')
         )
     # existing rows inherit the discovery timestamp as their first sighting
     conn.execute(
@@ -326,8 +346,9 @@ def _migration_v8_v9(conn: Any) -> None:
     for name, ddl in new_columns.items():
         if name in existing:
             continue
+        column = _safe_identifier(name)
         conn.execute(
-            sqlalchemy_text(f'ALTER TABLE targets ADD COLUMN "{name}" {ddl}')
+            sqlalchemy_text(f'ALTER TABLE targets ADD COLUMN "{column}" {ddl}')
         )
     conn.execute(
         sqlalchemy_text(
