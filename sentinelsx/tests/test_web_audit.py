@@ -123,3 +123,33 @@ def test_audit_view_survives_a_broken_chain(isolated_audit, client) -> None:
     page = client.get("/audit")
     assert page.status_code == 200
     assert "Chain BROKEN" in page.get_data(as_text=True)
+
+
+def test_audit_events_mirrored_to_database(isolated_audit, db_url) -> None:
+    """Every log_event() is mirrored into the audit_log table (best effort)."""
+    from sentinelsx.core.database import AuditLog, get_session
+
+    alice = create_user("alice", "adminpw", role="admin")
+    entry = log_event(
+        user="alice", action="test.persist", details="mirrored", ip="10.1.2.3"
+    )
+
+    session = get_session()
+    try:
+        row = session.query(AuditLog).filter_by(action="test.persist").one()
+        assert row.details == "mirrored"
+        assert row.ip == "10.1.2.3"
+        assert row.hmac == entry["hmac"]
+        assert row.user_id == alice.id
+    finally:
+        session.close()
+
+
+def test_audit_mirror_skips_when_db_uninitialised(isolated_audit) -> None:
+    """Mirroring must not bootstrap the database (it would clobber test URLs)."""
+    from sentinelsx.core import database
+
+    dispose_engine()
+    assert database.SessionLocal is None
+    log_event(user="alice", action="test.no-db")
+    assert database.SessionLocal is None

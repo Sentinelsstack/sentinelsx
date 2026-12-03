@@ -7,12 +7,16 @@ development key is generated once (``config/audit_hmac.key``) so that logs stay
 verifiable across runs even before the vault is provisioned.
 
 The returned logger is cached per process, so all modules share one chain.
+Every event is also mirrored into the ``audit_log`` database table (best
+effort) so audit trails are queryable and joinable to users; the signed file
+chain remains the authoritative, tamper-evident record.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from .config import Vault
 from .crypto import generate_secret
@@ -165,9 +169,70 @@ def log_event(
     vault_password: str | None = None,
 ) -> dict:
     """Log an event through the shared audit logger (best-effort)."""
-    return get_audit_logger(vault=vault, vault_password=vault_password).log_event(
+    entry = get_audit_logger(vault=vault, vault_password=vault_password).log_event(
         user, action, details, ip
     )
+    _persist_entry(entry)
+    return entry
+
+
+def _parse_timestamp(value: Any) -> datetime:
+    """Parse a logger timestamp (ISO-8601, possibly ``Z``) into an aware dt."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value or "").strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            parsed = datetime.now(timezone.utc)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _persist_entry(entry: dict) -> None:
+    """Mirror one signed entry into the ``audit_log`` table (best effort).
+
+    The database is only written when it has already been initialised: audit
+    logging must never bootstrap or reconfigure the engine (tests point it at
+    a temporary URL).  Failures are swallowed because the file chain - not the
+    table - is the authoritative record.
+    """
+    try:
+        from . import database
+
+        if database.SessionLocal is None:
+            return
+        session = database.get_session()
+        try:
+            username = str(entry.get("user") or "")
+            user_id = None
+            if username and username not in ("anonymous", "operator", "cli"):
+                row = (
+                    session.query(database.User)
+                    .filter_by(username=username)
+                    .first()
+                )
+                if row is not None:
+                    user_id = row.id
+            session.add(
+                database.AuditLog(
+                    timestamp=_parse_timestamp(entry.get("timestamp")),
+                    user_id=user_id,
+                    action=str(entry.get("action") or "")[:128],
+                    details=str(entry.get("details") or ""),
+                    ip=str(entry.get("ip") or "0.0.0.0")[:45],
+                    hmac=str(entry.get("hmac") or "")[:64],
+                )
+            )
+            session.commit()
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - mirroring must never break logging
+        pass
 
 
 def verify_log(
