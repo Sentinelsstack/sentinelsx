@@ -8,6 +8,13 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Cancelling a queued job did not stop it**: only a *running* job honoured
+  the cancel flag, so a job cancelled while still queued executed anyway a
+  moment later. The pool future is now cancelled, and the worker skips a job
+  whose cancel was requested before it started.
+- **Job history could evict a running job**: `MAX_HISTORY` trimmed the oldest
+  entry unconditionally, which could drop a live job and make its status
+  endpoint answer 404 mid-run. Eviction now only removes *finished* jobs.
 - **Role checks were advisory only**: the web console used one hard-coded
   viewer list and the CLI ignored roles entirely, so a viewer could escalate
   by invoking the CLI directly. `core.auth.COMMAND_MIN_ROLE` /

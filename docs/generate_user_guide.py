@@ -1082,6 +1082,12 @@ def build() -> Path:
             "the stream cannot be opened or a proxy buffers it, the page falls back to the classic polling loop "
             "automatically."
         ),
+        p(
+            "Cancelling works in both phases: a job that is still queued is removed from the pool and never runs at all, "
+            "while a running job is stopped cooperatively at the next output boundary. The job history only evicts "
+            "<i>finished</i> jobs, so a live job is never dropped from the list (and its status endpoint never starts "
+            "answering 404 mid-run)."
+        ),
         code(
             "sentinelsx notify --dry-run --min-severity critical\n"
             "sentinelsx notify --webhook https://alerts.example/hook --min-severity high --json\n"
