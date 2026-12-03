@@ -7,8 +7,11 @@ action can optionally run as a *job*:
 * stdout/stderr are captured **live** into the job record (the GUI polls
   ``GET /api/jobs/<id>`` and displays output as it arrives)
 * finished jobs keep their exit code; a job can be cancelled before or
-  during execution by ``POST /api/jobs/<id>/cancel`` (running jobs abort
+  during execution by ``POST /api/jobs/<id>/cancel`` (a queued job is
+  removed from the pool before it starts; a running job aborts
   cooperatively at the next output chunk)
+* history eviction only drops *finished* jobs, so a live job can never be
+  silently forgotten (and start returning 404 in the UI)
 
 Only the whitelisted CLI commands (see :mod:`._runner`) are accepted -
 jobs are a scheduling layer, not a new execution path. Job history lives
@@ -57,6 +60,7 @@ class Job:
         "output",
         "_lock",
         "_cancel_requested",
+        "_future",
     )
 
     def __init__(self, command: str, argv: list[str]) -> None:
@@ -72,6 +76,8 @@ class Job:
         self.output: list[str] = []
         self._lock = threading.Lock()
         self._cancel_requested = False
+        #: Pool future, so a queued job can be cancelled before it starts.
+        self._future: Any = None
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -101,7 +107,12 @@ class Job:
         self.status = "failed" if error else "finished"
 
     def cancel(self) -> bool:
-        """Request cancellation; returns ``True`` if the state changed."""
+        """Request cancellation; returns ``True`` if the state changed.
+
+        A queued job flips to ``cancelled`` immediately.  A running job is
+        only flagged: :meth:`append_output` raises :class:`_Cancelled` at the
+        next output boundary so the CLI stops cooperatively.
+        """
         self._cancel_requested = True
         if self.status == "queued":
             self.status = "cancelled"
@@ -154,9 +165,8 @@ class JobManager:
         with self._lock:
             self._jobs[job.id] = job
             self._started_total += 1
-            while len(self._jobs) > MAX_HISTORY:
-                self._jobs.popitem(last=False)
-        self._pool.submit(self._execute, job)
+            self._evict_finished_locked()
+        job._future = self._pool.submit(self._execute, job)
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -166,6 +176,25 @@ class JobManager:
     def list(self) -> list[Job]:
         """Return every job, newest first."""
         return list(reversed(self._jobs.values()))
+
+    def _evict_finished_locked(self) -> None:
+        """Trim history down to :data:`MAX_HISTORY`, oldest finished first.
+
+        Queued and running jobs are never evicted: dropping a live job would
+        make its status endpoint 404 mid-run.
+        """
+        while len(self._jobs) > MAX_HISTORY:
+            victim = next(
+                (
+                    job_id
+                    for job_id, job in self._jobs.items()
+                    if job.status in FINISHED_STATES
+                ),
+                None,
+            )
+            if victim is None:
+                break
+            self._jobs.pop(victim, None)
 
     def stats(self) -> dict[str, int]:
         """Job counts for the health/metrics endpoints (never raises)."""
@@ -190,7 +219,13 @@ class JobManager:
         job = self._jobs.get(job_id)
         if job is None:
             return False
-        return job.cancel()
+        changed = job.cancel()
+        future = job._future
+        if future is not None:
+            # Removes a not-yet-started job from the pool queue; a job that
+            # already started returns False and stops via ``_execute``/writer.
+            future.cancel()
+        return changed
 
     def shutdown(self) -> None:
         """Stop the worker pool (used on app teardown and tests)."""
@@ -205,6 +240,19 @@ class JobManager:
 
     def _execute(self, job: Job) -> None:
         """Worker entrypoint (never raises)."""
+        if job._cancel_requested:
+            # The job was cancelled while queued (the future was already
+            # claimed by the pool, so ``future.cancel()`` could not stop it).
+            with job._lock:
+                job.status = "cancelled"
+                if job.finished_at is None:
+                    job.finished_at = time.time()
+                job.exit_code = None
+            with self._lock:
+                self._cancelled_total += 1
+                self._evict_finished_locked()
+            return
+
         runner = self._runner or run_cli_job
         job.mark_started()
         try:
@@ -212,16 +260,19 @@ class JobManager:
             job.mark_finished(exit_code)
             with self._lock:
                 self._finished_total += 1
+                self._evict_finished_locked()
         except _Cancelled:
             job.status = "cancelled"
             job.finished_at = time.time()
             job.exit_code = None
             with self._lock:
                 self._cancelled_total += 1
+                self._evict_finished_locked()
         except Exception as exc:  # noqa: BLE001 - a job failure is data, not a crash
             job.mark_finished(1, error=f"{type(exc).__name__}: {exc}")
             with self._lock:
                 self._failed_total += 1
+                self._evict_finished_locked()
 
 
 def run_cli_job(job: Job) -> int:
@@ -230,7 +281,9 @@ def run_cli_job(job: Job) -> int:
 
     with _capturing(job):
         try:
-            result = main(job.argv)
+            # Authorisation happened when the job was submitted; the CLI must
+            # not additionally consult the developer's local login session.
+            result = main(job.argv, enforce_roles=False)
         except SystemExit as exc:  # argparse errors exit the process
             return exc.code if isinstance(exc.code, int) else 2
         return int(result) if result is not None else 0

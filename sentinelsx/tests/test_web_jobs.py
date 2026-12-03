@@ -144,10 +144,75 @@ class TestJobManager:
     def test_history_cap(self):
         manager = JobManager(runner=lambda job: 0, workers=4)
         with patch.object(jobs_mod, "MAX_HISTORY", 5):
-            with patch.object(jobs_mod, "WORKERS", 4):
-                for index in range(8):
-                    manager.start("transform", ["transform", str(index)])
+            for index in range(8):
+                manager.start("transform", ["transform", str(index)])
+            # Eviction only trims finished jobs, so wait for the workers to
+            # drain before asserting the cap.
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                stats = manager.stats()
+                if (
+                    len(manager.list()) == 5
+                    and stats["running"] == 0
+                    and stats["queued"] == 0
+                ):
+                    break
+                time.sleep(0.02)
         assert len(manager.list()) == 5
+        assert manager.stats()["running"] == 0
+        manager.shutdown()
+
+    def test_history_cap_keeps_running_job(self):
+        """A live job is never evicted, even past MAX_HISTORY."""
+        release = threading.Event()
+
+        def runner(job):
+            release.wait(3.0)
+            return 0
+
+        manager = JobManager(runner=runner, workers=1)
+        live = manager.start("scan", ["scan"])
+        deadline = time.time() + 3
+        while live.status != "running" and time.time() < deadline:
+            time.sleep(0.02)
+
+        with patch.object(jobs_mod, "MAX_HISTORY", 2):
+            for index in range(5):
+                manager.start("transform", ["transform", str(index)])
+            assert manager.get(live.id) is live
+
+        release.set()
+        manager.shutdown()
+
+    def test_queued_cancel_prevents_execution(self):
+        """Cancelling a queued job stops the runner from ever seeing it."""
+        release = threading.Event()
+        ran: list[str] = []
+
+        def runner(job):
+            if job.command == "block":
+                release.wait(3.0)
+                return 0
+            ran.append(job.id)
+            return 0
+
+        manager = JobManager(runner=runner, workers=1)
+        blocker = manager.start("block", ["block"])
+        deadline = time.time() + 3
+        while blocker.status != "running" and time.time() < deadline:
+            time.sleep(0.02)
+
+        queued = manager.start("transform", ["transform"])
+        assert manager.cancel(queued.id) is True
+
+        release.set()
+        deadline = time.time() + 3
+        while queued.status not in jobs_mod.FINISHED_STATES and time.time() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.1)  # give a stray worker a chance to (wrongly) start it
+
+        assert queued.status == "cancelled"
+        assert queued.id not in ran
         manager.shutdown()
 
     def test_list_newest_first(self):
