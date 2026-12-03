@@ -37,7 +37,7 @@ import yaml
 from cryptography.exceptions import InvalidTag
 
 from .crypto import PBKDF2_ITERATIONS, decrypt, derive_key, encrypt, generate_salt
-from .utils import data_path, resource_path
+from .utils import data_path, resource_path, restrict_permissions
 
 #: Project root: .../sentinelsx (parent of the core package). Frozen-aware.
 PROJECT_ROOT = resource_path()
@@ -579,6 +579,9 @@ class Vault:
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(header, indent=2), encoding="utf-8")
+        # The vault holds every signing key; never leave it with inherited
+        # (possibly world-readable) permissions - notably on Windows.
+        restrict_permissions(self.path)
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke test

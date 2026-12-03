@@ -12,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -79,14 +80,58 @@ def data_path(*parts: str) -> Path:
 
 
 def restrict_permissions(path: Path) -> None:
-    """Make *path* owner-read/write only (POSIX; a no-op on Windows).
+    """Restrict *path* to its owner (key material must not be world-readable).
 
-    Key material (JWT secret, audit HMAC key) must not be world-readable.
+    * POSIX: ``chmod 0600``.
+    * Windows: replace the inherited DACL with a single explicit grant for the
+      current account (``icacls /inheritance:r /grant:r <account>:F``).  The
+      default inherited ACLs on a profile directory let any process running as
+      another local user read ``config/jwt.key``, ``config/audit_hmac.key`` and
+      ``config/vault.enc`` - which would allow forging JWTs and the audit chain.
+
+    Failures are swallowed: an unsupported filesystem must not stop the CLI,
+    but the key still gets the best protection the platform can offer.
     """
+    if sys.platform == "win32":
+        _restrict_permissions_windows(path)
+        return
     try:
         os.chmod(path, 0o600)
     except (OSError, NotImplementedError):  # pragma: no cover - platform specific
         pass
+
+
+def _restrict_permissions_windows(path: Path) -> None:
+    """Apply an owner-only DACL with ``icacls`` (best effort).
+
+    ``/inheritance:r`` removes every inherited ACE and ``/grant:r`` replaces
+    the explicit grants with full control for the current account only.  If the
+    ``DOMAIN\\user`` form does not resolve (workgroup machines, renamed
+    accounts) the bare ``user`` form is retried.
+    """
+    account = os.environ.get("USERNAME", "").strip()
+    if not account:
+        return
+    domain = os.environ.get("USERDOMAIN", "").strip()
+    principals = [f"{domain}\\{account}", account] if domain else [account]
+    for principal in principals:
+        try:
+            result = subprocess.run(
+                [
+                    "icacls",
+                    str(path),
+                    "/inheritance:r",
+                    "/grant:r",
+                    f"{principal}:F",
+                ],
+                capture_output=True,
+                check=False,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):  # pragma: no cover - Windows
+            return
+        if result.returncode == 0:
+            return
 
 
 def is_ip(value: str) -> bool:
