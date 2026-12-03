@@ -39,7 +39,9 @@ transformation and defensive tooling in one extensible package.
 - **Defensive** — vulnerability assessment, threat detection, hardening checks,
   incident response
 - **Security foundation** — AES-256-GCM encrypted vault, bcrypt authentication,
-  JWT sessions with RBAC, tamper-evident HMAC-chained audit log
+  JWT sessions with RBAC (enforced by both the web console and the CLI),
+  revocable sessions, rate-limited logins, owner-only key files,
+  tamper-evident HMAC-chained audit log mirrored into the database
 
 ## Installation
 
@@ -174,7 +176,10 @@ python docs/build_user_guide.py
 See [SECURITY.md](SECURITY.md) for reporting vulnerabilities. Runtime secrets
 (vault, HMAC keys) are generated locally on first run and are never bundled or
 committed; if you find them in your working tree, delete them and let
-SentinelsX regenerate them.
+SentinelsX regenerate them. Key material is kept owner-only on every platform
+(POSIX `chmod 0600`, Windows owner-only DACL via `icacls`), logins are rate
+limited, sessions are revocable on logout, and the audit trail is both
+HMAC-chained on disk and mirrored into the `audit_log` table.
 
 ## License
 

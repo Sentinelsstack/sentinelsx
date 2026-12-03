@@ -34,6 +34,10 @@ you to validate, fix and responsibly disclose the issue.
 - One RBAC policy (`core.auth.COMMAND_MIN_ROLE`) governs both the web console
   and the CLI; a local CLI session (`sentinelsx auth login`) is enforced for
   every command and refusals are audited.
+- `/api/login` is rate limited per account (5 failures / 60 s) and per client
+  IP across all accounts (20 failures / 60 s).
+- Session and CSRF cookies are `HttpOnly` / `SameSite=Lax` and carry `Secure`
+  whenever the console is served over TLS.
 - Key material is owner-only: POSIX uses `chmod 0600`, Windows replaces the
   inherited DACL with a single grant for the current account (`icacls`).
 - The audit log is tamper-evident (HMAC-SHA256 chaining) and every event is

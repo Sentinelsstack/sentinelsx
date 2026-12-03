@@ -827,6 +827,16 @@ def build() -> Path:
             "automatically (double-submit cookie + header) - you do not need to manage tokens. Without --auth the console is "
             "immediately usable with no login."
         ),
+        *bullets(
+            [
+                "Failed logins are rate limited: 5 per account and client IP per 60 s, plus 20 per client IP across all "
+                "accounts, which stops credential stuffing and username spraying. A successful login clears the budget.",
+                "The cookie is additionally marked <b>Secure</b> when the console is served over TLS, so it never travels "
+                "in the clear. A plain-HTTP deployment (the default localhost console) keeps working unchanged.",
+                "Logging out revokes the session server-side: the token stops working immediately instead of staying valid "
+                "until its 8-hour expiry, and the logout itself is audited under the account that signed in.",
+            ]
+        ),
         h2("4.3 What you see"),
         table(
             ["Area", "Purpose"],
@@ -878,6 +888,8 @@ def build() -> Path:
                 "Always use --auth on any non-loopback interface, and HTTPS for anything beyond localhost.",
                 "JWT signing keys come from the encrypted vault (admin generate-keys) or a local key file - keep both off the internet.",
                 "Every login, dispatch decision and plugin message lands in the HMAC-chained audit log (see 5.3).",
+                "Failed logins are rate limited per account and per client IP; logging out revokes the session server-side.",
+                "Session and CSRF cookies are HttpOnly, SameSite=Lax and Secure whenever the console runs over TLS.",
             ]
         ),
         h2("4.6 Operations endpoints and the JSON API"),
@@ -926,6 +938,13 @@ def build() -> Path:
             "curl -s http://127.0.0.1:5000/api/v1/findings?severity=high&limit=5&offset=0\n"
             "curl -s http://127.0.0.1:5000/api/v1/runs?limit=5\n"
             "curl -N http://127.0.0.1:5000/api/v1/jobs/<id>/stream"
+        ),
+        p(
+            "Every error response uses the same envelope - an <font name='Courier'>api</font> version and an "
+            "<font name='Courier'>error</font> message - so a client can branch on the shape instead of guessing:"
+        ),
+        code(
+            "{\"api\": \"v1\", \"error\": \"unknown command 'scan'}\""
         ),
         h2("4.7 Findings browser and triage"),
         p(

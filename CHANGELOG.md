@@ -8,6 +8,24 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Logging out did not invalidate the session**: the JWT stayed valid for its
+  full 8-hour lifetime after `/api/logout`, so a stolen cookie could still be
+  replayed. Logout now revokes the stored session row and every request
+  re-checks that the session is still live (`session_is_active`).
+- **`/api/login` had no rate limit**: credential stuffing and password
+  spraying were unrestricted. Failed attempts are now throttled per
+  client-IP + account (5 per 60 s) and per client IP across all accounts
+  (20 per 60 s); a successful login clears the budget.
+- **Audit events recorded the wrong actor on logout**: the handler read the
+  request-scoped user, which was already cleared, and logged `anonymous`. The
+  username is now resolved from the token before it is cleared.
+- **Logout could be triggered cross-site**: `/api/logout` was exempt from the
+  CSRF check, so any page could force a logout. It now requires the
+  double-submit CSRF proof like every other mutating endpoint.
+- **API errors used three different envelopes**: some endpoints returned
+  `{"error": ...}`, others `{"api": "v1", "error": ...}`, others a bare
+  message. Every error response now goes through one helper
+  (`web/_api.api_error`) and carries the same `api` + `error` shape.
 - **The local signing keys were readable by other users on Windows**:
   `restrict_permissions()` was a POSIX-only no-op there, leaving
   `config/jwt.key`, `config/audit_hmac.key` and `config/vault.enc` exposed to
@@ -127,6 +145,10 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Changed
 
+- **Session and CSRF cookies are marked `Secure` when served over TLS**
+  (`AuthConfig.secure_cookies`, enabled automatically when a TLS certificate
+  is configured). Plain-HTTP deployments keep working, so the default
+  `http://127.0.0.1` console is unaffected.
 - **`DEFAULT_CVSS` is gone**: findings used to get a severity-derived score
   (a missing `Referrer-Policy` header was reported as "CVSS 8.2"). A score is
   now only present when it can be computed from a vector, and the source is
