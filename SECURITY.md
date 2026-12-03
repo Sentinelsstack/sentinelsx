@@ -34,6 +34,8 @@ you to validate, fix and responsibly disclose the issue.
 - One RBAC policy (`core.auth.COMMAND_MIN_ROLE`) governs both the web console
   and the CLI; a local CLI session (`sentinelsx auth login`) is enforced for
   every command and refusals are audited.
+- Key material is owner-only: POSIX uses `chmod 0600`, Windows replaces the
+  inherited DACL with a single grant for the current account (`icacls`).
 - The audit log is tamper-evident (HMAC-SHA256 chaining).
 - Input validation and shell-sanitisation prevent command injection/SSRF.
 

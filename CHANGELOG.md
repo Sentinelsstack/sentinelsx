@@ -8,6 +8,12 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **The local signing keys were readable by other users on Windows**:
+  `restrict_permissions()` was a POSIX-only no-op there, leaving
+  `config/jwt.key`, `config/audit_hmac.key` and `config/vault.enc` exposed to
+  the inherited ACL of the profile directory (a leak would allow forging JWTs
+  and breaking the audit chain). On Windows the inherited DACL is now removed
+  and replaced with a single full-control grant for the current account.
 - **Cancelling a queued job did not stop it**: only a *running* job honoured
   the cancel flag, so a job cancelled while still queued executed anyway a
   moment later. The pool future is now cancelled, and the worker skips a job

@@ -1551,6 +1551,7 @@ def build() -> Path:
             [
                 "Passwords are never persisted - the findings table stores usernames, or hash prefixes for cracked hashes.",
                 "Signing keys (JWT, audit) live in the encrypted vault (<font name='Courier'>admin init-vault</font>/<font name='Courier'>generate-keys</font>) with a one-time local fallback file.",
+                "Key material is owner-only on every platform: POSIX uses <font name='Courier'>chmod 0600</font>, Windows replaces the inherited DACL with a single grant for the current account (<font name='Courier'>icacls</font>).",
             ]
         ),
     ]
