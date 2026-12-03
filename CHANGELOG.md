@@ -8,6 +8,14 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **Role checks were advisory only**: the web console used one hard-coded
+  viewer list and the CLI ignored roles entirely, so a viewer could escalate
+  by invoking the CLI directly. `core.auth.COMMAND_MIN_ROLE` /
+  `can_run_command()` are now the single source of truth for both, and
+  `sentinelsx auth login|logout|whoami` manages a local CLI session
+  (`config/cli_session.json`, owner-only) whose denials are audited. A stored
+  session that cannot be verified fails closed instead of silently restoring
+  local-admin access.
 - **Console background jobs never started**: the click handler set
   `bgBtn.disabled`, but its parameter is `btn`; the resulting
   `ReferenceError` aborted the request before it was sent. The handler now
@@ -115,6 +123,16 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Added
 
+- **Role-aware CLI sessions**: `sentinelsx auth login --username USER` stores a
+  local session (`config/cli_session.json`, owner-only permissions),
+  `sentinelsx auth whoami` reports the current identity and role, and
+  `sentinelsx auth logout` revokes the token so it cannot be replayed. While a
+  session exists every CLI command is checked against the role policy and a
+  refusal is audited as `auth.rbac.denied`. Without a session the CLI keeps its
+  historical behaviour (local shell access is already equivalent to admin).
+- **Revocable sessions in the core auth layer**: `revoke_session()` marks a
+  stored session as revoked and `session_is_active()` reports whether a token
+  is still live; the web console and the CLI session share both primitives.
 - **Web console accessibility**: every color scheme now meets WCAG 2.1/2.2 AA
   contrast (4.5:1 for text and 3:1 for control boundaries and focus rings),
   including the high-contrast theme. The Appearance panel is a labelled radio

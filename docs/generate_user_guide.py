@@ -757,6 +757,22 @@ def build() -> Path:
             note="a --from-db report records the filters and the number of excluded dismissed findings in its meta block.",
         ),
         cmd_ref(
+            "auth",
+            "Manage the local CLI login session. While a session exists every command is authorised against the account's role and refusals are audited.",
+            "sentinelsx auth ACTION [options]   - actions: login | logout | whoami",
+            [
+                ["login --username USER", "Authenticate and store the session (password prompted when --password is omitted)"],
+                ["logout", "Revoke the token and delete the session file"],
+                ["whoami [--json]", "Show the current identity and role (exit 1 when not logged in)"],
+            ],
+            [
+                "sentinelsx auth login --username alice\n"
+                "sentinelsx auth whoami\n"
+                "sentinelsx auth logout"
+            ],
+            note="the session lives in config/cli_session.json with owner-only permissions; without a session the CLI keeps its historical local-admin behaviour.",
+        ),
+        cmd_ref(
             "admin",
             "User, secrets, audit and retention administration (the console's /audit page is read-only).",
             "sentinelsx admin ACTION [options]  - actions: create-user | init-vault | unlock-vault | generate-keys | rotate-audit-key | verify-audit | prune | prune-runs | storage",
@@ -846,6 +862,16 @@ def build() -> Path:
         ),
         p("Create additional users with <font name='Courier'>sentinelsx admin create-user</font>. Give collaborators viewer accounts: "
            "they see only the password (offline actions) and transform cards, and cannot add free-form CLI flags."),
+        p("The same policy governs the command line. <font name='Courier'>sentinelsx auth login</font> stores a local "
+           "session; while it exists every command is checked against the role above and a refusal is audited as "
+           "<i>auth.rbac.denied</i>. Without a session the CLI keeps its historical behaviour - local shell access to the "
+           "tool already implies full control over its own database - and a stored session that cannot be verified "
+           "(expired, revoked, unreachable database) is refused rather than silently downgraded."),
+        code(
+            "sentinelsx auth login --username alice\n"
+            "sentinelsx auth whoami\n"
+            "sentinelsx auth logout"
+        ),
         h2("4.5 Hardening the GUI"),
         *bullets(
             [

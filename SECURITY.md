@@ -28,6 +28,12 @@ you to validate, fix and responsibly disclose the issue.
 - Secrets are stored in an encrypted vault (`config/vault.enc`) using
   AES-256-GCM under a PBKDF2-HMAC-SHA256 derived key.
 - Passwords are hashed with bcrypt; sessions use HS256 JWTs with RBAC.
+- Sessions are revocable: `revoke_session()` marks a stored session as
+  revoked and `session_is_active()` reports whether a token is still live, so
+  a leaked cookie cannot be replayed.
+- One RBAC policy (`core.auth.COMMAND_MIN_ROLE`) governs both the web console
+  and the CLI; a local CLI session (`sentinelsx auth login`) is enforced for
+  every command and refusals are audited.
 - The audit log is tamper-evident (HMAC-SHA256 chaining).
 - Input validation and shell-sanitisation prevent command injection/SSRF.
 

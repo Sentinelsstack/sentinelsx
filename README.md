@@ -106,6 +106,24 @@ sentinelsx report summary
 
 See `--help` on each command group for full usage examples.
 
+### Role-aware CLI sessions
+
+By default the CLI behaves like the rest of your shell: local access to the
+tool already implies full control over its own database. Log in to make the CLI
+enforce the same role policy as the web console:
+
+```bash
+sentinelsx auth login --username alice   # password is prompted if omitted
+sentinelsx auth whoami                    # shows the current identity/role
+sentinelsx auth logout                    # revokes the token
+```
+
+While a session exists every command is checked against the role policy
+(`viewer` < `operator` < `admin`) and a refusal is written to the audit log.
+The session lives in `config/cli_session.json` with owner-only permissions; an
+invalid or expired session is refused instead of silently falling back to
+local-admin access.
+
 ## Web GUI
 
 ```bash
