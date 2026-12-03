@@ -1546,6 +1546,11 @@ def build() -> Path:
             "chain and the key that signed it, so an old log stays verifiable with "
             "<font name='Courier'>--log archive --key-file key.bak</font>."
         ),
+        p(
+            "The same events are mirrored into the <font name='Courier'>audit_log</font> database table (best effort - "
+            "the file chain stays the authoritative record), joined to the user account, so an engagement trail can be "
+            "queried and exported with SQL instead of parsed from the log file."
+        ),
         h2("5.4 Secrets hygiene"),
         *bullets(
             [

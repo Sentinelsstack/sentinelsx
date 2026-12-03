@@ -146,6 +146,12 @@ All notable changes to SentinelsX are documented here. The format is based on
 - **Revocable sessions in the core auth layer**: `revoke_session()` marks a
   stored session as revoked and `session_is_active()` reports whether a token
   is still live; the web console and the CLI session share both primitives.
+- **Audit events reach the database**: every audit event is now mirrored into
+  the `audit_log` table (best effort - the signed file chain stays the
+  authoritative record), joined to the user account, so an engagement trail can
+  be queried and exported with SQL instead of parsed from the log file. The
+  mirror never bootstraps the database engine, so it cannot repoint a
+  configured instance.
 - **Web console accessibility**: every color scheme now meets WCAG 2.1/2.2 AA
   contrast (4.5:1 for text and 3:1 for control boundaries and focus rings),
   including the high-contrast theme. The Appearance panel is a labelled radio

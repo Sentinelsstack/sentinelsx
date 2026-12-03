@@ -36,7 +36,8 @@ you to validate, fix and responsibly disclose the issue.
   every command and refusals are audited.
 - Key material is owner-only: POSIX uses `chmod 0600`, Windows replaces the
   inherited DACL with a single grant for the current account (`icacls`).
-- The audit log is tamper-evident (HMAC-SHA256 chaining).
+- The audit log is tamper-evident (HMAC-SHA256 chaining) and every event is
+  mirrored into the `audit_log` table for querying.
 - Input validation and shell-sanitisation prevent command injection/SSRF.
 
 ## Supported versions
