@@ -38,17 +38,21 @@ atexit.register(shutil.rmtree, _TEST_RUNTIME, True)
 def _reset_login_throttle():
     """Clear process-global auth state between tests.
 
-    A persisted CLI session (``sentinelsx auth login``) would make unrelated
-    CLI tests run under someone else's role, and the ambient ``current_user``
-    context variable would leak into the next test.
+    * the web login throttle is keyed by client IP + username, so failed-login
+      tests would otherwise exhaust the budget for later tests;
+    * a persisted CLI session (``sentinelsx auth login``) would make unrelated
+      CLI tests run under someone else's role, and the ambient ``current_user``
+      context variable would leak into the next test.
     """
     try:
         from sentinelsx.core.auth import cli_session_path, set_current_user
-    except Exception:  # pragma: no cover - core deps always present in tests
+        from sentinelsx.web.auth import reset_login_throttle
+    except Exception:  # pragma: no cover - web deps always present in tests
         yield
         return
 
     def _clean() -> None:
+        reset_login_throttle()
         set_current_user(None)
         path = cli_session_path()
         if path.exists():

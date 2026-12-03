@@ -9,10 +9,11 @@ app created in :mod:`sentinelsx.web.server`:
   readable ``sx_csrf`` cookie set at login must be echoed in an
   ``X-SX-CSRF`` header on every mutating request;
 * roles drive two policies: which **CLI commands** a role may invoke through
-  ``/api/run`` / ``/api/jobs`` (viewers may only use ``password`` and
-  ``transform`` - enforced at dispatch via :func:`command_allowed`) and
-  which **interactive endpoints** require an operator (listener/session
-  control, job cancellation);
+  ``/api/run`` / ``/api/jobs`` (the mapping in
+  :data:`sentinelsx.core.auth.COMMAND_MIN_ROLE` - viewers may only use
+  offline helpers such as ``password`` and ``transform``) and which
+  **interactive endpoints** require an operator (listener/session control,
+  job cancellation);
 * all login attempts and logouts are appended to the tamper-evident audit log
   (``core.audit``).
 
@@ -22,13 +23,15 @@ Every policy lives in code (not config) so auditors can read it in one place.
 from __future__ import annotations
 
 import secrets
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from flask import g, jsonify, render_template, request
 
-#: CLI commands a ``viewer`` may still run (nothing touches other systems).
-_VIEWER_COMMANDS = frozenset({"password", "transform"})
+from ..core.auth import can_run_command, revoke_session
+from ._api import api_error
 
 #: Offline-only sub-actions a ``viewer`` may use per command.  Online
 #: actions (``password brute``) reach out to other systems and therefore
@@ -70,12 +73,13 @@ class AuthConfig:
 
     jwt_secret: str
     admin_password: str | None = None  # bootstrap admin (used once at startup)
+    #: Mark the session/CSRF cookies ``Secure`` (set when served over TLS).
+    secure_cookies: bool = False
     exempt_paths: frozenset[str] = field(
         default_factory=lambda: frozenset(
             {
                 "/login",
                 "/api/login",
-                "/api/logout",
                 # probes: aggregate-only, no findings or credentials
                 "/healthz",
                 "/metrics",
@@ -84,43 +88,9 @@ class AuthConfig:
     )
 
 
-def resolve_jwt_secret(vault_password: str | None = None) -> str:
-    """Return the JWT signing secret (vault-provisioned or local fallback).
-
-    Mirrors :mod:`sentinelsx.core.audit`: when a vault master password is
-    supplied the secret comes from the vault (``jwt_secret``, generated on
-    first use); otherwise a local development key ``config/jwt.key`` is
-    generated once so sessions survive GUI restarts.
-    """
-    from ..core.config import Vault
-    from ..core.crypto import generate_secret
-    from ..core.utils import data_path, restrict_permissions
-
-    if vault_password:
-        vault_file = data_path("config", "vault.enc")
-        if vault_file.exists():
-            vault = Vault(vault_file)
-            if vault.unlock(vault_password):
-                secret = vault.get("jwt_secret")
-                if secret is None:
-                    secret = generate_secret().hex()
-                    vault.set("jwt_secret", secret)
-                return str(secret)
-            # A supplied but unusable master password must not silently fall
-            # back to a different signing key.
-            raise ValueError(
-                "cannot unlock the vault: "
-                + (vault.last_error or "wrong master password")
-            )
-
-    key_file = data_path("config", "jwt.key")
-    if key_file.exists():
-        return key_file.read_text(encoding="utf-8").strip()
-    secret = generate_secret().hex()
-    key_file.parent.mkdir(parents=True, exist_ok=True)
-    key_file.write_text(secret, encoding="utf-8")
-    restrict_permissions(key_file)
-    return secret
+# ``resolve_jwt_secret`` now lives in :mod:`sentinelsx.core.auth` so the CLI
+# and the web console share one signing-key resolution path (the server imports
+# it from there directly).
 
 
 # -- user bootstrap -------------------------------------------------------------
@@ -182,10 +152,12 @@ def _current_db_user(payload: dict[str, Any]) -> Any:
 
 
 def command_allowed(role: str, command: str) -> bool:
-    """May *role* run *command* through the GUI tool forms?"""
-    if role in ("admin", "operator"):
-        return True
-    return command in _VIEWER_COMMANDS
+    """May *role* run *command* through the GUI tool forms?
+
+    Delegates to :func:`sentinelsx.core.auth.can_run_command` so the CLI and
+    the web console enforce exactly the same policy.
+    """
+    return can_run_command(role, command)
 
 
 def viewer_subactions(command: str) -> frozenset[str] | None:
@@ -212,10 +184,76 @@ def _csrf_ok() -> bool:
     return bool(cookie) and secrets.compare_digest(cookie, header)
 
 
+# -- login throttling ------------------------------------------------------
+
+#: Failed login attempts allowed per :data:`LOGIN_WINDOW_SECONDS` per account.
+LOGIN_MAX_ATTEMPTS = 5
+#: Failed attempts per client IP across all usernames (stops spraying many
+#: account names from one host; higher to tolerate shared/NAT addresses).
+LOGIN_MAX_IP_ATTEMPTS = 20
+LOGIN_WINDOW_SECONDS = 60.0
+
+_login_attempts: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+
+
+def reset_login_throttle() -> None:
+    """Clear the login throttle state (used by tests)."""
+    with _login_lock:
+        _login_attempts.clear()
+
+
+def _login_key(username: str) -> str:
+    """Throttle bucket for a client IP + username pair."""
+    ip = request.remote_addr or "unknown"
+    return f"{ip}|{username.strip().lower()}"
+
+
+def _login_ip_key() -> str:
+    """Throttle bucket for a client IP across every username."""
+    return f"ip|{request.remote_addr or 'unknown'}"
+
+
+def _prune_login_attempts(now: float) -> None:
+    """Drop buckets whose most recent attempt is outside the window."""
+    cutoff = now - LOGIN_WINDOW_SECONDS
+    for key in [
+        key
+        for key, stamps in _login_attempts.items()
+        if not stamps or max(stamps) < cutoff
+    ]:
+        _login_attempts.pop(key, None)
+
+
+def _login_throttled(key: str, limit: int = LOGIN_MAX_ATTEMPTS) -> bool:
+    """True when *key* has exhausted its failed-attempt budget."""
+    now = time.time()
+    with _login_lock:
+        _prune_login_attempts(now)
+        return len(_login_attempts.get(key, [])) >= limit
+
+
+def _record_login_failure(key: str) -> None:
+    """Record one failed attempt for *key* (window-limited)."""
+    now = time.time()
+    with _login_lock:
+        _prune_login_attempts(now)
+        bucket = _login_attempts.setdefault(key, [])
+        bucket.append(now)
+        cutoff = now - LOGIN_WINDOW_SECONDS
+        _login_attempts[key] = [stamp for stamp in bucket if stamp >= cutoff]
+
+
+def _clear_login_failures(key: str) -> None:
+    """Forget failed attempts for *key* after a successful login."""
+    with _login_lock:
+        _login_attempts.pop(key, None)
+
+
 def _unauthorized(message: str = "authentication required") -> Any:
     """401 JSON for APIs, login-page redirect for browser paths."""
     if request.path.startswith("/api/"):
-        return jsonify({"error": message}), 401
+        return api_error(message, 401)
     return render_template("login.html", error=message)
 
 
@@ -227,14 +265,14 @@ def _deny_viewer_mutation(user: Any) -> Any:
         request.method.upper() in _MUTATING_METHODS
         and request.path.startswith(_OPERATOR_PREFIXES)
     ):
-        return jsonify(
-            {
-                "error": (
-                    f"role '{user.role}' requires operator privileges "
-                    "for this action"
-                )
-            }
-        ), 403
+        _audit_safe(
+            "auth.rbac.denied",
+            f"user={user.username} role={user.role} "
+            f"method={request.method} path={request.path}",
+        )
+        return api_error(
+            f"role '{user.role}' requires operator privileges for this action", 403
+        )
     return None
 
 
@@ -244,6 +282,7 @@ def attach(app: Any, config: AuthConfig) -> None:
         authenticate,
         generate_token,
         record_session,
+        session_is_active,
         verify_token,
     )
     from ..core.database import SessionLocal, init_db
@@ -263,10 +302,21 @@ def attach(app: Any, config: AuthConfig) -> None:
         body = request.get_json(silent=True) or {}
         username = str(body.get("username") or "")
         password = str(body.get("password") or "")
+        account_key = _login_key(username)
+        ip_key = _login_ip_key()
+        if _login_throttled(account_key) or _login_throttled(
+            ip_key, LOGIN_MAX_IP_ATTEMPTS
+        ):
+            _audit_safe("auth.login.throttled", f"user={username!r}")
+            return api_error("too many failed attempts; try again later", 429)
         user = authenticate(username, password)
         if user is None:
+            _record_login_failure(account_key)
+            _record_login_failure(ip_key)
             _audit_safe("auth.login.failed", f"user={username!r}")
-            return jsonify({"error": "invalid credentials"}), 401
+            return api_error("invalid credentials", 401)
+        _clear_login_failures(account_key)
+        _clear_login_failures(ip_key)
 
         token = generate_token(
             int(user.id), str(user.role), config.jwt_secret,
@@ -291,13 +341,29 @@ def attach(app: Any, config: AuthConfig) -> None:
                 "expires_hours": TOKEN_EXPIRY_HOURS,
             }
         )
-        _set_auth_cookies(response, token, csrf)
+        _set_auth_cookies(
+            response, token, csrf, secure=config.secure_cookies
+        )
         return response
 
     @app.post("/api/logout")
     def api_logout() -> Any:
-        """Clear the session cookies and append the logout audit event."""
-        _audit_safe("auth.logout", f"user={getattr(g, 'sx_username', '?')}")
+        """Revoke the session, clear cookies and append the logout audit event."""
+        token = request.cookies.get(SESSION_COOKIE, "")
+        username = getattr(g, "sx_username", None)
+        if username is None and token:
+            try:
+                payload = verify_token(token, config.jwt_secret)
+                session_user = _current_db_user(payload)
+                username = session_user.username if session_user else None
+            except Exception:  # noqa: BLE001 - logout must always succeed
+                username = None
+        _audit_safe("auth.logout", f"user={username or 'anonymous'}")
+        if token:
+            try:
+                revoke_session(token)
+            except Exception:  # noqa: BLE001 - logout must always succeed
+                pass
         response = jsonify({"logged_out": True})
         response.delete_cookie(SESSION_COOKIE, path="/")
         response.delete_cookie(CSRF_COOKIE, path="/")
@@ -311,6 +377,14 @@ def attach(app: Any, config: AuthConfig) -> None:
         if request.path.startswith("/static/"):
             return None
         if request.path in config.exempt_paths:
+            return None
+        if request.path == "/api/logout":
+            # Logout must work even with an expired/revoked token (the handler
+            # clears the cookies and revokes the row itself), but it still
+            # needs the double-submit CSRF proof so another site cannot force
+            # a logout.
+            if request.method.upper() in _MUTATING_METHODS and not _csrf_ok():
+                return api_error("CSRF token missing or invalid", 403)
             return None
 
         header = request.headers.get("Authorization", "")
@@ -339,13 +413,15 @@ def attach(app: Any, config: AuthConfig) -> None:
         user = _current_db_user(payload)
         if user is None:
             return _unauthorized("account disabled or missing")
+        if not session_is_active(token):
+            return _unauthorized("session revoked")
         g.sx_user_id = user.id
         g.sx_username = user.username
         g.sx_role = user.role
 
         method = request.method.upper()
         if method in _MUTATING_METHODS and not _csrf_ok():
-            return jsonify({"error": "CSRF token missing or invalid"}), 403
+            return api_error("CSRF token missing or invalid", 403)
 
         return _deny_viewer_mutation(user)
 
@@ -355,8 +431,14 @@ def attach(app: Any, config: AuthConfig) -> None:
 # -- small helpers ----------------------------------------------------------------
 
 
-def _set_auth_cookies(response: Any, token: str, csrf: str) -> None:
-    """Attach the HttpOnly session cookie and readable CSRF double-submit cookie."""
+def _set_auth_cookies(
+    response: Any, token: str, csrf: str, secure: bool = False
+) -> None:
+    """Attach the HttpOnly session cookie and readable CSRF double-submit cookie.
+
+    ``secure`` marks both cookies ``Secure`` and must only be set when the GUI
+    is served over TLS (plain-HTTP clients would otherwise drop the cookies).
+    """
 
     max_age = TOKEN_EXPIRY_HOURS * 3600
     response.set_cookie(
@@ -365,6 +447,7 @@ def _set_auth_cookies(response: Any, token: str, csrf: str) -> None:
         max_age=max_age,
         httponly=True,
         samesite="Lax",
+        secure=secure,
         path="/",
     )
     response.set_cookie(
@@ -373,6 +456,7 @@ def _set_auth_cookies(response: Any, token: str, csrf: str) -> None:
         max_age=max_age,
         httponly=False,  # must be readable so JS can echo the double-submit header
         samesite="Lax",
+        secure=secure,
         path="/",
     )
 

@@ -26,6 +26,7 @@ from flask import (
 
 from ..core.utils import resource_path
 from ..modules.exploit import get_exploit_manager
+from ._api import API_VERSION, api_error
 from ._runner import ALLOWED_COMMANDS, run_cli_args
 from .jobs import FINISHED_STATES, get_job_manager
 
@@ -85,8 +86,8 @@ def _db_stamp() -> tuple[int, int] | None:
         return None
 
 
-#: Version of the JSON API served under ``/api/v1``.
-API_VERSION = "v1"
+#: ``API_VERSION`` (the ``/api/v1`` prefix) and ``api_error`` come from
+#: :mod:`sentinelsx.web._api`, so every JSON response shares one envelope.
 
 #: How long an event-stream follows a job before giving up (the client can
 #: reconnect; the job itself keeps running).
@@ -372,14 +373,19 @@ def _parse_run_id(raw: str | None) -> tuple[int | None, str | None]:
 
 def _dispatch_allowed(command: str) -> str | None:
     """Role policy for tool dispatch (``None`` = allowed, else the error)."""
-    from .auth import command_allowed
+    from ..core.auth import can_run_command
 
     role = getattr(g, "sx_role", None)
-    if role is None or command_allowed(role, command):
+    if role is None or can_run_command(role, command):
         return None
+    allowed = sorted(
+        name
+        for name in ALLOWED_COMMANDS
+        if can_run_command(role, name)
+    )
     return (
-        f"role '{role}' may only invoke "
-        f"{', '.join(['password', 'transform'])} tool commands"
+        f"role '{role}' may not invoke '{command}'; "
+        f"allowed commands: {', '.join(allowed) or 'none'}"
     )
 
 
@@ -469,30 +475,20 @@ def create_app(auth: Any = None) -> Flask:
         clear_assignee = bool(body.get("clear_assignee", False))
         note = str(body.get("note") or "").strip()
         if status is not None and status not in STATUSES:
-            return None, (
-                jsonify(
-                    {
-                        "api": API_VERSION,
-                        "error": (
-                            f"unknown status '{status}' (expected one of: "
-                            f"{', '.join(STATUSES)})"
-                        ),
-                    }
-                ),
+            return None, api_error(
+                f"unknown status '{status}' (expected one of: "
+                f"{', '.join(STATUSES)})",
                 400,
             )
         for name, value in (("add_tags", add_tags), ("remove_tags", remove_tags)):
             if not isinstance(value, list) or not all(
                 isinstance(item, str) for item in value
             ):
-                return None, (
-                    jsonify({"error": f"{name} must be a list of strings"}),
-                    400,
-                )
+                return None, api_error(f"{name} must be a list of strings", 400)
         if assignee is not None and not isinstance(assignee, str):
-            return None, (jsonify({"error": "assignee must be a string"}), 400)
+            return None, api_error("assignee must be a string", 400)
         if not isinstance(body.get("note", ""), str):
-            return None, (jsonify({"error": "note must be a string"}), 400)
+            return None, api_error("note must be a string", 400)
         if (
             status is None
             and not add_tags
@@ -501,7 +497,7 @@ def create_app(auth: Any = None) -> Flask:
             and not clear_assignee
             and not note
         ):
-            return None, (jsonify({"error": "nothing to change"}), 400)
+            return None, api_error("nothing to change", 400)
         return (
             {
                 "status": status,
@@ -646,7 +642,7 @@ def create_app(auth: Any = None) -> Flask:
             limit = int(args.get("limit", "100"))
             offset = int(args.get("offset", "0"))
         except ValueError:
-            return jsonify({"error": "limit and offset must be integers"}), 400
+            return api_error("limit and offset must be integers", 400)
         limit = max(0, min(limit, 1000))
         offset = max(0, offset)
         run_id, run_error = _parse_run_id(args.get("run_id"))
@@ -736,7 +732,7 @@ def create_app(auth: Any = None) -> Flask:
         try:
             limit = int(args.get("limit", "0"))
         except ValueError:
-            return jsonify({"error": "limit must be an integer"}), 400
+            return api_error("limit must be an integer", 400)
         limit = max(0, min(limit, 100_000))
         include_triaged = (args.get("include_triaged") or "1").lower() not in (
             "0",
@@ -1656,7 +1652,7 @@ def create_app(auth: Any = None) -> Flask:
         try:
             limit = int(request.args.get("limit", "50"))
         except ValueError:
-            return jsonify({"error": "limit must be an integer"}), 400
+            return api_error("limit must be an integer", 400)
         limit = max(1, min(limit, 500))
         events = _triage_history(finding_id, limit)
         return jsonify(
@@ -1734,12 +1730,9 @@ def create_app(auth: Any = None) -> Flask:
             or not ids
             or not all(isinstance(item, str) and item for item in ids)
         ):
-            return (
-                jsonify({"error": "ids must be a non-empty list of finding ids"}),
-                400,
-            )
+            return api_error("ids must be a non-empty list of finding ids", 400)
         if len(ids) > 500:
-            return jsonify({"error": "at most 500 ids per request"}), 400
+            return api_error("at most 500 ids per request", 400)
         payload, error = _parse_triage_body(body)
         if error is not None:
             return error
@@ -1803,7 +1796,7 @@ def create_app(auth: Any = None) -> Flask:
         """
         job = get_job_manager().get(job_id)
         if job is None:
-            return jsonify({"error": "no such job"}), 404
+            return api_error("no such job", 404)
 
         def events() -> Any:
             sent = 0
@@ -2201,7 +2194,7 @@ def create_app(auth: Any = None) -> Flask:
         try:
             limit = int(request.args.get("limit", "100"))
         except ValueError:
-            return jsonify({"error": "limit must be an integer"}), 400
+            return api_error("limit must be an integer", 400)
         limit = max(1, min(limit, 500))
         view = _audit_view(
             request.args.get("action") or "",
@@ -2281,10 +2274,10 @@ def create_app(auth: Any = None) -> Flask:
         body = request.get_json(silent=True) or {}
         command = str(body.get("command", ""))
         if command not in ALLOWED_COMMANDS:
-            return jsonify({"error": f"unknown command '{command}'"}), 400
+            return api_error(f"unknown command '{command}'", 400)
         denied = _dispatch_allowed(command)
         if denied:
-            return jsonify({"error": denied}), 403
+            return api_error(denied, 403)
         try:
             argv = prepare_argv(
                 command,
@@ -2293,9 +2286,9 @@ def create_app(auth: Any = None) -> Flask:
                 _role(),
             )
         except PermissionError as exc:
-            return jsonify({"error": str(exc)}), 403
+            return api_error(str(exc), 403)
         except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+            return api_error(str(exc), 400)
 
         code, out = run_cli_args(argv)
         payload = _maybe_json(out)
@@ -2315,10 +2308,10 @@ def create_app(auth: Any = None) -> Flask:
         body = request.get_json(silent=True) or {}
         command = str(body.get("command", ""))
         if command not in ALLOWED_COMMANDS:
-            return jsonify({"error": f"unknown command '{command}'"}), 400
+            return api_error(f"unknown command '{command}'", 400)
         denied = _dispatch_allowed(command)
         if denied:
-            return jsonify({"error": denied}), 403
+            return api_error(denied, 403)
         try:
             argv = prepare_argv(
                 command,
@@ -2327,9 +2320,9 @@ def create_app(auth: Any = None) -> Flask:
                 _role(),
             )
         except PermissionError as exc:
-            return jsonify({"error": str(exc)}), 403
+            return api_error(str(exc), 403)
         except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+            return api_error(str(exc), 400)
 
         job = get_job_manager().start(command, argv)
         return jsonify(job.snapshot()), 202
@@ -2344,7 +2337,7 @@ def create_app(auth: Any = None) -> Flask:
         """Full snapshot of one job (for polling live output)."""
         job = get_job_manager().get(job_id)
         if job is None:
-            return jsonify({"error": f"no such job '{job_id}'"}), 404
+            return api_error(f"no such job '{job_id}'", 404)
         return jsonify(job.snapshot())
 
     @app.post("/api/jobs/<job_id>/cancel")
@@ -2352,8 +2345,20 @@ def create_app(auth: Any = None) -> Flask:
         """Cancel a queued job or flag a running one for abort."""
         job = get_job_manager().get(job_id)
         if job is None:
-            return jsonify({"error": f"no such job '{job_id}'"}), 404
+            return api_error(f"no such job '{job_id}'", 404)
         cancelled = get_job_manager().cancel(job_id)
+        if cancelled:
+            try:
+                from ..core.audit import log_event
+
+                log_event(
+                    user=_actor(),
+                    action="jobs.cancel",
+                    details=f"job={job_id} command={job.command}",
+                    ip=request.remote_addr or "127.0.0.1",
+                )
+            except Exception:  # noqa: BLE001 - auditing is best effort
+                pass
         return jsonify({"id": job_id, "cancelled": bool(cancelled)})
 
     # -- multi-handler sessions (interactive) ------------------------------------
@@ -2373,9 +2378,9 @@ def create_app(auth: Any = None) -> Flask:
         try:
             lport = int(raw)
         except (TypeError, ValueError):
-            return jsonify({"error": "lport must be a number 1-65535"}), 400
+            return api_error("lport must be a number 1-65535", 400)
         if not (1 <= lport <= 65535):
-            return jsonify({"error": "lport must be 1-65535"}), 400
+            return api_error("lport must be 1-65535", 400)
         lhost = str(body.get("lhost") or "0.0.0.0")
         manager = get_exploit_manager()
         sessions = manager.sessions
@@ -2384,7 +2389,7 @@ def create_app(auth: Any = None) -> Flask:
         try:
             return jsonify(manager.start_listener())
         except RuntimeError as exc:
-            return jsonify({"error": str(exc)}), 400
+            return api_error(str(exc), 400)
 
     @app.delete("/api/listener")
     def api_listener_stop() -> Any:
@@ -2406,13 +2411,13 @@ def create_app(auth: Any = None) -> Flask:
         try:
             port = int(body.get("port") or 0)
         except (TypeError, ValueError):
-            return jsonify({"error": "port must be a number 1-65535"}), 400
+            return api_error("port must be a number 1-65535", 400)
         if not host:
-            return jsonify({"error": "host is required"}), 400
+            return api_error("host is required", 400)
         try:
             session = get_exploit_manager().connect_bind(host, port)
         except (ConnectionError, ValueError) as exc:
-            return jsonify({"error": str(exc)}), 400
+            return api_error(str(exc), 400)
         return jsonify(session.snapshot()), 201
 
     @app.get("/api/session/<int:session_id>")
@@ -2421,7 +2426,7 @@ def create_app(auth: Any = None) -> Flask:
         manager = get_exploit_manager()
         session = manager.sessions.get_session(session_id)
         if session is None:
-            return jsonify({"error": f"no such session '{session_id}'"}), 404
+            return api_error(f"no such session '{session_id}'", 404)
         data = session.snapshot()
         data["transcript"] = session.transcript()
         return jsonify(data)
@@ -2432,19 +2437,28 @@ def create_app(auth: Any = None) -> Flask:
         body = request.get_json(silent=True) or {}
         command = str(body.get("command") or "").strip()
         if not command:
-            return jsonify({"error": "command is required"}), 400
+            return api_error("command is required", 400)
         try:
             timeout = float(body.get("timeout") or 5.0)
         except (TypeError, ValueError):
-            return jsonify({"error": "timeout must be a number"}), 400
+            return api_error("timeout must be a number", 400)
         try:
             output = get_exploit_manager().interact(
                 session_id, command, timeout=timeout
             )
         except KeyError as exc:
-            return jsonify({"error": str(exc)}), 404
+            return api_error(str(exc), 404)
         except ConnectionError as exc:
-            return jsonify({"error": str(exc), "session_alive": False}), 409
+            return (
+                jsonify(
+                    {
+                        "api": API_VERSION,
+                        "error": str(exc),
+                        "session_alive": False,
+                    }
+                ),
+                409,
+            )
         return jsonify({"session_id": session_id, "command": command, "output": output})
 
     @app.post("/api/session/<int:session_id>/close")
@@ -2654,11 +2668,19 @@ def run(
 
     ssl_context = (tls_cert, tls_key) if (tls_cert and tls_key) else None
     if auth:
-        from .auth import AuthConfig, resolve_jwt_secret
+        from ..core.auth import resolve_jwt_secret
+        from .auth import AuthConfig
 
         secret = resolve_jwt_secret(vault_password)
         app = create_app(
-            auth=AuthConfig(jwt_secret=secret, admin_password=admin_password)
+            auth=AuthConfig(
+                jwt_secret=secret,
+                admin_password=admin_password,
+                # Only mark cookies Secure when the GUI is actually served
+                # over TLS; on plain http://127.0.0.1 the browser would drop
+                # them and login would silently fail.
+                secure_cookies=ssl_context is not None,
+            )
         )
     else:
         app = create_app()

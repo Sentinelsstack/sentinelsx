@@ -177,3 +177,76 @@ def test_admin_bootstrap(flask_db) -> None:
     app = create_app(auth=AuthConfig(jwt_secret=JWT_SECRET, admin_password="firstpw"))
     client = app.test_client()
     assert _login(client, "admin", "firstpw").status_code == 200
+
+
+# -- throttle ---------------------------------------------------------------------
+
+
+def test_login_throttle_exhausts_budget(auth_app) -> None:
+    """Five failed logins from the same client+user lock out the sixth."""
+    for _ in range(5):
+        _login(auth_app, "alice", "wrong")
+    res = _login(auth_app, "alice", "wrong")
+    assert res.status_code == 429
+    assert "too many" in res.get_json()["error"]
+
+
+def test_login_throttle_cleared_by_success(auth_app) -> None:
+    """After a successful login the throttle key is reset."""
+    for _ in range(4):
+        _login(auth_app, "alice", "wrong")
+    res = _login(auth_app, "alice", "adminpw")
+    assert res.status_code == 200
+    # next failure should still work (budget restored)
+    res = _login(auth_app, "alice", "wrong")
+    assert res.status_code in (401,)  # wrong password, not throttled
+
+
+def test_login_throttle_blocks_username_spraying(auth_app, monkeypatch) -> None:
+    """The per-IP budget stops trying many usernames from one client."""
+    monkeypatch.setattr("sentinelsx.web.auth.LOGIN_MAX_IP_ATTEMPTS", 3)
+    for name in ("u1", "u2", "u3"):
+        assert _login(auth_app, name, "wrong").status_code == 401
+    assert _login(auth_app, "u4", "wrong").status_code == 429
+
+
+def test_logout_cookies_cleared_session_revoked(auth_app) -> None:
+    """After logout the token cannot be reused for a new session."""
+    login_res = _login(auth_app, "alice", "adminpw")
+    assert login_res.status_code == 200
+
+    res = auth_app.post("/api/logout", headers={"X-SX-CSRF": _csrf(auth_app)})
+    assert res.status_code == 200
+    # The JWT cookie is removed, so a request without a cookie is rejected.
+    assert auth_app.get("/api/jobs").status_code == 401
+    # Re-using the old token cookie directly should also be rejected (session
+    # revoked).
+    old_token = login_res.headers.get("Set-Cookie", "").split(";")[0].split("=", 1)[-1]
+    auth_app.set_cookie("sx_session", old_token)
+    # The guard checks session_is_active() which returns revoked=False
+    assert auth_app.get("/api/jobs").status_code == 401, (
+        "revoked token must not authenticate"
+    )
+
+
+def test_secure_cookies_when_configured() -> None:
+    """AuthConfig.secure_cookies=True adds Secure flag to both cookies."""
+    from sentinelsx.core.database import dispose_engine, init_db
+
+    tmp = __import__("tempfile").mkdtemp()
+    url = f"sqlite:///{tmp.replace(chr(92), '/')}/secure-cookie.db"
+    init_db(url)
+    try:
+        create_user("test", "pw", role="admin")
+        app = create_app(
+            auth=AuthConfig(jwt_secret=JWT_SECRET, secure_cookies=True)
+        )
+        client = app.test_client()
+        login_res = client.post(
+            "/api/login", json={"username": "test", "password": "pw"}
+        )
+        assert login_res.status_code == 200
+        set_cookie = login_res.headers.get("Set-Cookie", "")
+        assert "Secure" in set_cookie, "cookie must be flagged Secure"
+    finally:
+        dispose_engine()
