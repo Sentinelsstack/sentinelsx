@@ -43,6 +43,9 @@ you to validate, fix and responsibly disclose the issue.
 - The audit log is tamper-evident (HMAC-SHA256 chaining) and every event is
   mirrored into the `audit_log` table for querying.
 - Input validation and shell-sanitisation prevent command injection/SSRF.
+- All SQL is executed through the SQLAlchemy ORM or bound parameters; the
+  only interpolated identifiers (migration DDL) are validated against an
+  allowlist.
 
 ## Supported versions
 

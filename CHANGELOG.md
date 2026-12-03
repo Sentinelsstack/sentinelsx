@@ -8,6 +8,10 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **SQL identifiers in migrations were interpolated unchecked**: the two
+  `ALTER TABLE ... ADD COLUMN` sites built the statement with an f-string.
+  Column names are now validated against an identifier allowlist (SQLite
+  cannot bind identifiers as parameters).
 - **Logging out did not invalidate the session**: the JWT stayed valid for its
   full 8-hour lifetime after `/api/logout`, so a stolen cookie could still be
   replayed. Logout now revokes the stored session row and every request
