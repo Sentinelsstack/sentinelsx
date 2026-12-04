@@ -34,24 +34,54 @@ class TestScanCommand:
         assert code in (0, 1)
 
     def test_scan_types(self, cli_runner):
-        """Different scan types should be accepted."""
+        """Different scan types should be accepted.
+
+        A small explicit port set is used: the default range is 1-1000 and
+        scanning it four times against loopback dominated the runtime of the
+        whole suite without exercising anything the assertion checks.
+        """
         for scan_type in ["connect", "syn", "ack", "udp"]:
             code, out, err = cli_runner(
-                ["scan", "--target", "127.0.0.1", "--scan-type", scan_type, "--json"]
+                [
+                    "scan",
+                    "--target",
+                    "127.0.0.1",
+                    "--ports",
+                    "22,80",
+                    "--scan-type",
+                    scan_type,
+                    "--json",
+                ]
             )
             assert code in (0, 1)
 
     def test_scan_version_detect(self, cli_runner):
         """--version-detect flag should be accepted."""
         code, out, err = cli_runner(
-            ["scan", "--target", "127.0.0.1", "--version-detect", "--json"]
+            [
+                "scan",
+                "--target",
+                "127.0.0.1",
+                "--ports",
+                "22,80",
+                "--version-detect",
+                "--json",
+            ]
         )
         assert code in (0, 1)
 
     def test_scan_os_fingerprint(self, cli_runner):
         """--os-fingerprint flag should be accepted."""
         code, out, err = cli_runner(
-            ["scan", "--target", "127.0.0.1", "--os-fingerprint", "--json"]
+            [
+                "scan",
+                "--target",
+                "127.0.0.1",
+                "--ports",
+                "22,80",
+                "--os-fingerprint",
+                "--json",
+            ]
         )
         assert code in (0, 1)
 

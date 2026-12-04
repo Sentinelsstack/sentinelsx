@@ -150,7 +150,7 @@ class TestHandlerCommand:
                 "--lport",
                 "46463",
                 "--duration",
-                "12",
+                "4",
                 "--json",
             ],
             cwd="C:/xampp/htdocs/StrikeX",

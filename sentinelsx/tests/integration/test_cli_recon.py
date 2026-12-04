@@ -20,8 +20,20 @@ class TestReconCommand:
         assert code != 0
         assert "target" in err.lower() or "required" in err.lower()
 
-    def test_recon_passive_dns_whois_flags(self, cli_runner):
-        """recon with passive, dns, whois flags should be accepted."""
+    def test_recon_passive_dns_whois_flags(self, cli_runner, monkeypatch):
+        """recon with passive, dns, whois flags should be accepted.
+
+        The backend calls are stubbed: the assertion is about argument wiring,
+        not about the reachability of crt.sh/WHOIS from the test machine.
+        """
+        import sentinelsx.modules.recon._facade as facade
+
+        monkeypatch.setattr(facade, "passive_enumeration", lambda *a, **k: set())
+        monkeypatch.setattr(facade, "resolve_records", lambda *a, **k: {})
+        monkeypatch.setattr(
+            facade, "lookup", lambda *a, **k: {"domain": "example.com"}
+        )
+
         code, out, err = cli_runner(
             [
                 "recon",
@@ -33,18 +45,21 @@ class TestReconCommand:
                 "--json",
             ]
         )
-        # May fail due to network, but args should be parsed
-        assert code in (0, 1)  # 0 = success, 1 = network error
-        if code == 1:
-            assert "error" in err.lower() or "failed" in err.lower()
+        assert code == 0
 
-    def test_recon_json_output(self, cli_runner):
+    def test_recon_json_output(self, cli_runner, monkeypatch):
         """--json should produce JSON output."""
+        import json
+
+        import sentinelsx.modules.recon._facade as facade
+
+        monkeypatch.setattr(facade, "passive_enumeration", lambda *a, **k: set())
+
         code, out, err = cli_runner(
             ["recon", "--target", "example.com", "--passive", "--json"]
         )
-        # Should attempt to run
-        assert code in (0, 1)
+        assert code == 0
+        assert json.loads(out)["target"] == "example.com"
 
 
 class TestReconWithMockedNetwork:

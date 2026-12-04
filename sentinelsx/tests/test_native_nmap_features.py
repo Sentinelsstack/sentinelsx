@@ -91,8 +91,10 @@ class TestDiscover:
         assert result["notes"] == []
 
     def test_discover_note_for_arpon_remote(self, monkeypatch):
+        # Loopback is "remote" relative to the patched local address, so the
+        # ARP restriction still fires - without a real internet round trip.
         monkeypatch.setattr(discovery, "_local_addresses", lambda: ["10.9.9.9"])
-        result = discovery.discover("8.8.8.8", methods=("tcp", "arp"), timing=0)
+        result = discovery.discover("127.0.0.1", methods=("tcp", "arp"), timing=0)
         assert any("ARP" in note for note in result["notes"])
 
 
