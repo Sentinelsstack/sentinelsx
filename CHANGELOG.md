@@ -8,6 +8,13 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **The test suite scanned 1000 ports four times on loopback**: the scan
+  integration tests relied on the default `1-1000` range, so they spent over
+  two minutes proving that a flag was accepted, the ARP-note test made a real
+  round trip to 8.8.8.8, the recon tests waited on live crt.sh/WHOIS calls and
+  the handler end-to-end test waited 12 s for a timeout it did not need. They
+  now use a two-port spec, a loopback target, stubbed recon backends and a 4 s
+  window, which removes minutes from the suite without dropping an assertion.
 - **The findings summary could be served stale**: the console caches the
   severity/status aggregation and invalidated that cache by fingerprinting
   the *default* database file - even when the engine was bound to a different
