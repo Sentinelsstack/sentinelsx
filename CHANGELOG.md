@@ -14,6 +14,12 @@ All notable changes to SentinelsX are documented here. The format is based on
   database. The cache is now keyed on the database actually in use (path plus
   mtime/size), so two databases can never share an aggregation and a write is
   always picked up.
+- **The test suite shared one database between tests**: `init_db()` without an
+  explicit URL opened the session-wide runtime database, so rows written by
+  one test were still there for the next one and the assertions became
+  order-dependent (the same test could pass or fail depending on what ran
+  before it). The fallback database is now emptied between tests, and the
+  integration tests no longer reuse one file.
 - **Logging out did not invalidate the session**: the JWT stayed valid for its
   full 8-hour lifetime after `/api/logout`, so a stolen cookie could still be
   replayed. Logout now revokes the stored session row and every request

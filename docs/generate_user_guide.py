@@ -1640,6 +1640,7 @@ def build() -> Path:
                 ["Resume hint with exit 130", "Scan was interrupted (Ctrl+C); resume with the printed token or --resume latest"],
                 ["\"no interrupted scan checkpoint\"", "No prior --resume run for this target; checkpoints are deleted on successful completion"],
                 ["Migrations notice on first run", "The findings DB schema upgrades itself in place (v3 to v4 adds CVSS source/vector, status, tags, confidence, first/last seen and assignee) - no action needed"],
+                ["A test run leaves rows in the database", "Never: the suite runs against a temporary runtime directory and empties the fallback database between tests, so it cannot touch the real data/sentinelsx.db"],
             ],
             widths=[70 * mm, None],
         ),
