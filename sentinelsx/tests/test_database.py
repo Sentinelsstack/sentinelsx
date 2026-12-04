@@ -65,3 +65,37 @@ def test_safe_identifier_accepts_plain_names(name: str) -> None:
 def test_safe_identifier_rejects_everything_else(name: str) -> None:
     with pytest.raises(ValueError):
         _safe_identifier(name)
+
+
+# -- fallback database isolation -----------------------------------------------
+
+
+def test_fallback_database_can_be_written() -> None:
+    """``init_db()`` without a URL opens the session-wide fallback database."""
+    from sentinelsx.core import findings as F
+
+    init_db()
+    F.save_findings(
+        [
+            F.Finding(
+                module="webapp",
+                category="web-vuln",
+                title="fallback probe",
+                severity="high",
+                target="fallback-isolation.local",
+            )
+        ]
+    )
+    assert len(F.load_findings(target="fallback-isolation.local")) == 1
+
+
+def test_fallback_database_is_empty_again_after_the_previous_test() -> None:
+    """The rows of the previous test must not survive in the fallback DB.
+
+    Without the per-test wipe the assertions of the whole suite would depend
+    on the execution order.
+    """
+    from sentinelsx.core import findings as F
+
+    init_db()
+    assert F.load_findings(target="fallback-isolation.local") == []

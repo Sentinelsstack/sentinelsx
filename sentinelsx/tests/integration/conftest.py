@@ -18,10 +18,15 @@ def temp_dir():
 
 
 @pytest.fixture(scope="function")
-def isolated_db(temp_dir):
-    """Create an isolated in-memory database for each test."""
-    db_path = temp_dir / "test.db"
-    init_db(f"sqlite:///{db_path}")
+def isolated_db(tmp_path):
+    """Create an isolated database file for each test.
+
+    The file lives in the per-test ``tmp_path``: a shared path would let the
+    rows of one test survive into the next one, so the assertions would
+    depend on the execution order.
+    """
+    db_path = tmp_path / "test.db"
+    init_db(f"sqlite:///{db_path.as_posix()}")
     yield
     dispose_engine()
 
