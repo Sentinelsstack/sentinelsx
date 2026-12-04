@@ -75,15 +75,25 @@ def get_scheduler() -> Any:
     return _SCHEDULER
 
 
-def _db_stamp() -> tuple[int, int] | None:
-    """Fingerprint of the findings database file (``None`` when unavailable)."""
-    try:
-        from ..core.utils import data_path
+def _db_stamp() -> tuple[str, int, int] | None:
+    """Fingerprint of the findings database in use (``None`` when unavailable).
 
-        stat = data_path("data", "sentinelsx.db").stat()
-        return (stat.st_mtime_ns, stat.st_size)
+    The path is part of the key: the cache must never be shared between two
+    different databases, and the stamp has to follow the database the engine
+    is actually bound to.  Watching the default location instead would let an
+    unrelated file decide when the aggregation is refreshed - and would keep a
+    stale summary alive whenever the real database is elsewhere.
+    """
+    from ..core import database
+
+    path = database.current_database_file()
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
     except OSError:
         return None
+    return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
 #: ``API_VERSION`` (the ``/api/v1`` prefix) and ``api_error`` come from
@@ -119,9 +129,19 @@ def _database_health() -> tuple[bool, str]:
 def _findings_summary(ttl: float = _FINDINGS_TTL) -> dict[str, Any]:
     """Aggregate finding counts by severity and workflow status (cached).
 
-    The cache is invalidated when the database file changes, so a scan that
-    finishes between two scrapes is reflected on the next one.
+    The cache is invalidated when the database in use changes, so a scan that
+    finishes between two scrapes is reflected on the next one.  The database
+    is resolved *before* the fingerprint is taken, so the key always describes
+    the database the counts are read from.
     """
+    try:
+        from ..core import database
+
+        if database.SessionLocal is None:
+            database.init_db()
+    except Exception:  # noqa: BLE001 - metrics must still render
+        pass
+
     now = time.time()
     stamp = _db_stamp()
     with _FINDINGS_CACHE["lock"]:

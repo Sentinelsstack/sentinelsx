@@ -457,6 +457,22 @@ def database_size_bytes() -> int:
         return 0
 
 
+def current_database_file() -> Path | None:
+    """Return the file backing the current engine (``None`` when there is none).
+
+    The engine may be bound to a different file than the default location
+    (``init_db(url)``), so callers that need to fingerprint the live database
+    must ask the engine - guessing the default path would watch the wrong
+    file.  In-memory databases have no file and return ``None``.
+    """
+    if _engine is None:
+        return None
+    name = _engine.url.database
+    if not name or name == ":memory:":
+        return None
+    return Path(name)
+
+
 class User(Base):
     """A SentinelsX user account."""
 

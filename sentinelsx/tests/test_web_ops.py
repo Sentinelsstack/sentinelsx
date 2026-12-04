@@ -7,10 +7,10 @@ import json
 import pytest
 
 from sentinelsx.core import findings as F
-from sentinelsx.core.database import init_db
+from sentinelsx.core.database import dispose_engine, init_db
 from sentinelsx.web import jobs as jobs_module
 from sentinelsx.web.auth import AuthConfig
-from sentinelsx.web.server import _findings_summary, create_app
+from sentinelsx.web.server import _db_stamp, _findings_summary, create_app
 
 JWT_SECRET = "test-secret-at-least-32-bytes-long-abc"
 
@@ -108,6 +108,48 @@ def test_findings_summary_cache_follows_database_writes() -> None:
     after = _findings_summary(ttl=60)
     assert after["total"] >= before["total"] + 1
     assert after["by_severity"].get("low", 0) >= 1
+
+
+def test_findings_summary_cache_follows_the_bound_database(tmp_path) -> None:
+    """The aggregation cache must not survive a database switch.
+
+    The cache is keyed on the database file that is actually in use.  Keying
+    it on the default location instead would hand the counts of one database
+    to the next one - the console would show the wrong severity totals.
+    """
+
+    def _seed(url: str, target: str, count: int) -> None:
+        dispose_engine()
+        init_db(url)
+        for index in range(count):
+            F.save_findings(
+                [
+                    F.Finding(
+                        module="webapp",
+                        category="web-vuln",
+                        title=f"probe {index}",
+                        severity="critical",
+                        target=target,
+                    )
+                ]
+            )
+
+    first_url = f"sqlite:///{(tmp_path / 'first.db').as_posix()}"
+    second_url = f"sqlite:///{(tmp_path / 'second.db').as_posix()}"
+
+    _seed(first_url, "first.local", 1)
+    first = _findings_summary(ttl=60)
+    assert first["by_severity"].get("critical") == 1
+
+    _seed(second_url, "second.local", 2)
+    second = _findings_summary(ttl=60)
+    assert second["by_severity"].get("critical") == 2
+    assert second["total"] == 2
+
+    # The fingerprint follows the engine, not the default location.
+    stamp = _db_stamp()
+    assert stamp is not None
+    assert stamp[0] == str(tmp_path / "second.db")
 
 
 # -- /api/v1 -------------------------------------------------------------------
