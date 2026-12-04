@@ -992,7 +992,9 @@ def build() -> Path:
             "<font name='Courier'>GET /api/v1/findings/summary</font>, which accepts every list filter "
             "(module, severity, target, category, status, confidence, tag, assignee, run_id) and returns "
             "<i>total</i>, <i>dismissed</i>, <i>by_severity</i>, <i>by_status</i>, <i>by_module</i> and "
-            "<i>by_confidence</i> (zero buckets are omitted)."
+            "<i>by_confidence</i> (zero buckets are omitted). The chip counts are cached for a few seconds; the "
+            "cache is keyed on the database the console is actually using, so a scan that lands in between is "
+            "reflected on the next request and two databases never share a count."
         ),
         p(
             "The <font name='Courier'>/audit</font> page turns the HMAC chain into an operator view: a green banner shows "

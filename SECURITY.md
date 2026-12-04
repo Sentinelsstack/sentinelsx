@@ -28,14 +28,13 @@ you to validate, fix and responsibly disclose the issue.
 - Secrets are stored in an encrypted vault (`config/vault.enc`) using
   AES-256-GCM under a PBKDF2-HMAC-SHA256 derived key.
 - Passwords are hashed with bcrypt; sessions use HS256 JWTs with RBAC.
-- Sessions are revocable: `revoke_session()` marks a stored session as
-  revoked and `session_is_active()` reports whether a token is still live, so
-  a leaked cookie cannot be replayed.
+- Sessions are revocable: logging out marks the stored session as revoked and
+  every request re-checks it, so a leaked cookie cannot be replayed.
+- `/api/login` is rate limited per account (5 failures / 60 s) and per client
+  IP across all accounts (20 failures / 60 s).
 - One RBAC policy (`core.auth.COMMAND_MIN_ROLE`) governs both the web console
   and the CLI; a local CLI session (`sentinelsx auth login`) is enforced for
   every command and refusals are audited.
-- `/api/login` is rate limited per account (5 failures / 60 s) and per client
-  IP across all accounts (20 failures / 60 s).
 - Session and CSRF cookies are `HttpOnly` / `SameSite=Lax` and carry `Secure`
   whenever the console is served over TLS.
 - Key material is owner-only: POSIX uses `chmod 0600`, Windows replaces the

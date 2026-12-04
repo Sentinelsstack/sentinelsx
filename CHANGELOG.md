@@ -8,18 +8,45 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
-- **SQL identifiers in migrations were interpolated unchecked**: the two
-  `ALTER TABLE ... ADD COLUMN` sites built the statement with an f-string.
-  Column names are now validated against an identifier allowlist (SQLite
-  cannot bind identifiers as parameters).
+- **The findings summary could be served stale**: the console caches the
+  severity/status aggregation and invalidated that cache by fingerprinting
+  the *default* database file - even when the engine was bound to a different
+  database. The cache is now keyed on the database actually in use (path plus
+  mtime/size), so two databases can never share an aggregation and a write is
+  always picked up.
 - **Logging out did not invalidate the session**: the JWT stayed valid for its
   full 8-hour lifetime after `/api/logout`, so a stolen cookie could still be
   replayed. Logout now revokes the stored session row and every request
   re-checks that the session is still live (`session_is_active`).
+- **Cancelling a queued job did not stop it**: only a *running* job honoured
+  the cancel flag, so a job cancelled while still queued executed anyway a
+  moment later. The pool future is now cancelled, and the worker skips a job
+  whose cancel was requested before it started.
+- **Job history could evict a running job**: `MAX_HISTORY` trimmed the oldest
+  entry unconditionally, which could drop a live job and make its status
+  endpoint answer 404 mid-run. Eviction now only removes *finished* jobs.
 - **`/api/login` had no rate limit**: credential stuffing and password
   spraying were unrestricted. Failed attempts are now throttled per
   client-IP + account (5 per 60 s) and per client IP across all accounts
   (20 per 60 s); a successful login clears the budget.
+- **The local signing keys were readable by other users on Windows**:
+  `restrict_permissions()` was a POSIX-only no-op there, leaving
+  `config/jwt.key`, `config/audit_hmac.key` and `config/vault.enc` exposed to
+  the inherited ACL of the profile directory (a leak would allow forging JWTs
+  and breaking the audit chain). On Windows the inherited DACL is now removed
+  and replaced with a single full-control grant for the current account.
+- **Role checks were advisory only**: the web console used one hard-coded
+  viewer list and the CLI ignored roles entirely, so a viewer could escalate
+  by invoking the CLI directly. `core.auth.COMMAND_MIN_ROLE` /
+  `can_run_command()` are now the single source of truth for both, and
+  `sentinelsx auth login|logout|whoami` manages a local CLI session
+  (`config/cli_session.json`, owner-only) whose denials are audited. A stored
+  session that cannot be verified fails closed instead of silently restoring
+  local-admin access.
+- **The `audit_log` table was never written**: audit events only reached the
+  signed file chain, so the database schema for audit records was dead code.
+  Every event is now mirrored into `audit_log` (best effort, joined to the
+  user) while the file chain stays the authoritative record.
 - **Audit events recorded the wrong actor on logout**: the handler read the
   request-scoped user, which was already cleared, and logged `anonymous`. The
   username is now resolved from the token before it is cleared.
@@ -30,27 +57,10 @@ All notable changes to SentinelsX are documented here. The format is based on
   `{"error": ...}`, others `{"api": "v1", "error": ...}`, others a bare
   message. Every error response now goes through one helper
   (`web/_api.api_error`) and carries the same `api` + `error` shape.
-- **The local signing keys were readable by other users on Windows**:
-  `restrict_permissions()` was a POSIX-only no-op there, leaving
-  `config/jwt.key`, `config/audit_hmac.key` and `config/vault.enc` exposed to
-  the inherited ACL of the profile directory (a leak would allow forging JWTs
-  and breaking the audit chain). On Windows the inherited DACL is now removed
-  and replaced with a single full-control grant for the current account.
-- **Cancelling a queued job did not stop it**: only a *running* job honoured
-  the cancel flag, so a job cancelled while still queued executed anyway a
-  moment later. The pool future is now cancelled, and the worker skips a job
-  whose cancel was requested before it started.
-- **Job history could evict a running job**: `MAX_HISTORY` trimmed the oldest
-  entry unconditionally, which could drop a live job and make its status
-  endpoint answer 404 mid-run. Eviction now only removes *finished* jobs.
-- **Role checks were advisory only**: the web console used one hard-coded
-  viewer list and the CLI ignored roles entirely, so a viewer could escalate
-  by invoking the CLI directly. `core.auth.COMMAND_MIN_ROLE` /
-  `can_run_command()` are now the single source of truth for both, and
-  `sentinelsx auth login|logout|whoami` manages a local CLI session
-  (`config/cli_session.json`, owner-only) whose denials are audited. A stored
-  session that cannot be verified fails closed instead of silently restoring
-  local-admin access.
+- **SQL identifiers in migrations were interpolated unchecked**: the two
+  `ALTER TABLE ... ADD COLUMN` sites built the statement with an f-string.
+  Column names are now validated against an identifier allowlist (SQLite
+  cannot bind identifiers as parameters).
 - **Console background jobs never started**: the click handler set
   `bgBtn.disabled`, but its parameter is `btn`; the resulting
   `ReferenceError` aborted the request before it was sent. The handler now
@@ -169,15 +179,6 @@ All notable changes to SentinelsX are documented here. The format is based on
   session exists every CLI command is checked against the role policy and a
   refusal is audited as `auth.rbac.denied`. Without a session the CLI keeps its
   historical behaviour (local shell access is already equivalent to admin).
-- **Revocable sessions in the core auth layer**: `revoke_session()` marks a
-  stored session as revoked and `session_is_active()` reports whether a token
-  is still live; the web console and the CLI session share both primitives.
-- **Audit events reach the database**: every audit event is now mirrored into
-  the `audit_log` table (best effort - the signed file chain stays the
-  authoritative record), joined to the user account, so an engagement trail can
-  be queried and exported with SQL instead of parsed from the log file. The
-  mirror never bootstraps the database engine, so it cannot repoint a
-  configured instance.
 - **Web console accessibility**: every color scheme now meets WCAG 2.1/2.2 AA
   contrast (4.5:1 for text and 3:1 for control boundaries and focus rings),
   including the high-contrast theme. The Appearance panel is a labelled radio
