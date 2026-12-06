@@ -17,6 +17,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import dns.resolver
+import dns.zone
 import requests
 
 from ...core.http_proxy import proxies

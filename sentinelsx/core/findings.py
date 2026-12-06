@@ -828,12 +828,15 @@ def summarize_findings(
             counts["module"] = Counter(str(row[2] or "unknown") for row in rows)
             counts["confidence"] = Counter(str(row[3] or "unknown") for row in rows)
         else:
-            for key, column in (
+            # The grouped columns have different value types; the explicit
+            # annotation keeps the tuple iterable for the type checker.
+            grouped: tuple[tuple[str, Any], ...] = (
                 ("severity", record.severity),
                 ("status", record.status),
                 ("module", record.module),
                 ("confidence", record.confidence),
-            ):
+            )
+            for key, column in grouped:
                 query = _apply_filters(
                     session.query(column, func.count()).group_by(column), **filters
                 )
