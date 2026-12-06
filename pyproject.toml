@@ -59,8 +59,10 @@ dev = [
 sentinelsx = "sentinelsx.cli.main:main"
 
 [project.urls]
-Changelog = "https://github.com/sentinelsx/sentinelsx/blob/main/CHANGELOG.md"
-Issues = "https://github.com/sentinelsx/sentinelsx/issues"
+Homepage = "https://github.com/Sentinelsstack/sentinelsx"
+Changelog = "https://github.com/Sentinelsstack/sentinelsx/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Sentinelsstack/sentinelsx/issues"
+Repository = "https://github.com/Sentinelsstack/sentinelsx"
 
 [tool.setuptools.dynamic]
 version = { attr = "sentinelsx.__version__" }
