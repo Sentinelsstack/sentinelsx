@@ -113,7 +113,7 @@ jobs:
           .\dist\sentinelsx.exe password lists
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sentinelsx-windows
           path: dist/sentinelsx.exe
