@@ -8,6 +8,14 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **The GitHub workflows could not go green**: the release workflow was an
+  invalid file (`secrets` is not available in an `if:` expression, so every
+  push failed before the first step), the actions were pinned to majors
+  without SHA-256 repository support, and the dependency audit scanned the
+  whole runner environment instead of the project's dependencies. The optional
+  code-signing step is now guarded inside the script, the actions are up to
+  date, and the audit covers the resolved dependency set of the project (with
+  one retry for a flaky advisory service).
 - **The type checker failed against current dependency releases**: `mypy`
   rejected the grouped summary columns (SQLAlchemy now types a mapped
   attribute as `InstrumentedAttribute` instead of `Column`) and the `dns.zone`

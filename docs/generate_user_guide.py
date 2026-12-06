@@ -1643,6 +1643,7 @@ def build() -> Path:
                 ["A test run leaves rows in the database", "Never: the suite runs against a temporary runtime directory and empties the fallback database between tests, so it cannot touch the real data/sentinelsx.db"],
                 ["The test suite is slow", "The scan tests use a two-port spec, the recon backends are stubbed and the handler test uses a 4-second window, so the full suite takes a few minutes and needs no internet access"],
                 ["The type checker fails after a dependency upgrade", "Check against the newest releases: the annotations follow the current SQLAlchemy and dnspython APIs (pip install -U && python -m mypy sentinelsx)"],
+                ["The CI dependency audit fails", "The audit covers the resolved dependency set of the project (pip/setuptools are excluded because the runner image manages them); a transient advisory-service outage is retried once"],
             ],
             widths=[70 * mm, None],
         ),
