@@ -37,3 +37,4 @@ Thumbs.db
 # --- Tooling ---
 *.spec.bak
 installer/output/
+requirements-audit.txt

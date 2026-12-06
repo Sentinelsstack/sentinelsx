@@ -34,12 +34,17 @@ jobs:
           .\dist\sentinelsx.exe password lists
 
       - name: Sign executables (optional)
-        if: ${{ secrets.SIGNING_CERT != '' && secrets.SIGNING_PASSWORD != '' }}
         env:
           SIGNING_CERT: ${{ secrets.SIGNING_CERT }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         shell: pwsh
         run: |
+          # The `secrets` context is not available in an `if:` expression, so
+          # the optional signing is guarded inside the script instead.
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERT) -or [string]::IsNullOrWhiteSpace($env:SIGNING_PASSWORD)) {
+            Write-Output "No signing certificate configured - skipping code signing."
+            exit 0
+          }
           $pfx = "$env:RUNNER_TEMP\cert.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT))
           $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
