@@ -8,6 +8,12 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **The type checker failed against current dependency releases**: `mypy`
+  rejected the grouped summary columns (SQLAlchemy now types a mapped
+  attribute as `InstrumentedAttribute` instead of `Column`) and the `dns.zone`
+  submodule (dnspython 2.9 no longer re-exports it from `dns`). The columns
+  are annotated explicitly and `dns.zone` is imported directly, so
+  `mypy sentinelsx` is clean against the newest SQLAlchemy and dnspython.
 - **The test suite scanned 1000 ports four times on loopback**: the scan
   integration tests relied on the default `1-1000` range, so they spent over
   two minutes proving that a flag was accepted, the ARP-note test made a real

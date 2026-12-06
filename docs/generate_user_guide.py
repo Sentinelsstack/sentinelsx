@@ -1642,6 +1642,7 @@ def build() -> Path:
                 ["Migrations notice on first run", "The findings DB schema upgrades itself in place (v3 to v4 adds CVSS source/vector, status, tags, confidence, first/last seen and assignee) - no action needed"],
                 ["A test run leaves rows in the database", "Never: the suite runs against a temporary runtime directory and empties the fallback database between tests, so it cannot touch the real data/sentinelsx.db"],
                 ["The test suite is slow", "The scan tests use a two-port spec, the recon backends are stubbed and the handler test uses a 4-second window, so the full suite takes a few minutes and needs no internet access"],
+                ["The type checker fails after a dependency upgrade", "Check against the newest releases: the annotations follow the current SQLAlchemy and dnspython APIs (pip install -U && python -m mypy sentinelsx)"],
             ],
             widths=[70 * mm, None],
         ),
