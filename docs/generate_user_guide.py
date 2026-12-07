@@ -1644,6 +1644,7 @@ def build() -> Path:
                 ["The test suite is slow", "The scan tests use a two-port spec, the recon backends are stubbed and the handler test uses a 4-second window, so the full suite takes a few minutes and needs no internet access"],
                 ["The type checker fails after a dependency upgrade", "Check against the newest releases: the annotations follow the current SQLAlchemy and dnspython APIs (pip install -U && python -m mypy sentinelsx)"],
                 ["The CI dependency audit fails", "The audit covers the resolved dependency set of the project (pip/setuptools are excluded because the runner image manages them); a transient advisory-service outage is retried once"],
+                ["The SSH password audit reports a missing backend", "Install the optional extra: pip install '.[ssh]' - the SSH brute-force backend needs paramiko"],
             ],
             widths=[70 * mm, None],
         ),

@@ -8,6 +8,12 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **The test suite failed without the optional SSH extra**: `password brute
+  --service ssh` needs `paramiko`; without it the command reports the missing
+  backend and exits non-zero, so the integration test failed in every
+  environment that did not install the extra. The test is now skipped when
+  `paramiko` is missing, and CI installs the `ssh` extra so the backend stays
+  covered.
 - **The GitHub workflows could not go green**: the release workflow was an
   invalid file (`secrets` is not available in an `if:` expression, so every
   push failed before the first step), the actions were pinned to majors
