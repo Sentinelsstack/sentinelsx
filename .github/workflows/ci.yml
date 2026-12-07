@@ -46,7 +46,16 @@ jobs:
           pip-audit --requirement requirements-audit.txt --progress-spinner off || pip-audit --requirement requirements-audit.txt --progress-spinner off
 
       - name: Run tests with coverage
-        run: python -m pytest sentinelsx/tests -q --cov=sentinelsx --cov-report=term-missing --cov-fail-under=60
+        # The output is captured so a failure can be read from the run summary
+        # (the full log is only visible to signed-in users).
+        shell: bash
+        run: |
+          set +e
+          python -m pytest sentinelsx/tests -q --cov=sentinelsx --cov-report=term-missing --cov-fail-under=60 > test-output.txt 2>&1
+          status=$?
+          python -c "import os, pathlib; text = pathlib.Path('test-output.txt').read_text(errors='replace'); pathlib.Path(os.environ['GITHUB_STEP_SUMMARY']).write_text('### pytest output\n\n```\n' + text[-20000:] + '\n```\n')"
+          cat test-output.txt
+          exit $status
 
       - name: Compile all modules
         run: python -m compileall -q sentinelsx
