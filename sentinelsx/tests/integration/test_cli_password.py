@@ -2,6 +2,8 @@
 
 import hashlib
 
+import pytest
+
 
 class TestPasswordCommand:
     """Test the password subcommand."""
@@ -128,7 +130,12 @@ class TestPasswordCommand:
         Nothing should listen on 127.0.0.1:22 in the test environment; the
         command must still succeed with structured JSON (the missing-paramiko
         backend path is covered by unit tests in test_password.py).
+
+        The SSH backend needs the optional ``paramiko`` dependency; without it
+        the command reports the missing backend and exits non-zero, so the
+        test is skipped in that environment.
         """
+        pytest.importorskip("paramiko", reason="the SSH backend needs paramiko")
         code, out, err = cli_runner(
             [
                 "password",
