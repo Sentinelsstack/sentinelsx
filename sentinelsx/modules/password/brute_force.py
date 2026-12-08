@@ -314,7 +314,15 @@ def _try_ssh_password(
             allow_agent=False,
             banner_timeout=timeout,
         )
-    except (paramiko.AuthenticationException, OSError, paramiko.SSHException):
+    except (
+        paramiko.AuthenticationException,
+        OSError,
+        EOFError,
+        paramiko.SSHException,
+    ):
+        # EOFError included: a service that presents a banner and then drops the
+        # connection mid-handshake makes paramiko raise a bare EOFError on some
+        # platforms.  One dead host must not abort the whole run.
         return False
     finally:
         try:
