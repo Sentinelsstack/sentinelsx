@@ -11,8 +11,10 @@ All notable changes to SentinelsX are documented here. The format is based on
 - **`password brute --service ssh` (and `--service tcp`) always crashed**: the
   engine built the HTTP URL unconditionally and asserted that it was set, so
   every non-HTTP run exited with "url must be set for HTTP services" as soon as
-  the target answered. The URL is now built lazily, and the SSH banner probe
-  returns the banner text that the report shows.
+  the target answered. The URL is now built lazily, the SSH banner probe
+  returns the banner text that the report shows, and a host that closes the
+  connection during the handshake (a bare `EOFError` from `paramiko` on Linux)
+  counts as a failed attempt instead of aborting the run.
 - **Stopping a handler did not free its port**: `stop_listener()` closed the
   listening socket but returned before the accept and health threads had
   exited, so immediately rebinding the same port (a restart, or a test that
