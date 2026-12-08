@@ -1,8 +1,24 @@
 """Integration tests for 'sentinelsx password' command."""
 
 import hashlib
+import socket
 
 import pytest
+
+
+def _closed_port() -> int:
+    """Return a loopback port that nothing is listening on.
+
+    The port is taken from the ephemeral range and released again, so the
+    test never depends on which ports happen to be free on the machine (and
+    never probes a real service such as a local SSH daemon).
+    """
+    probe = socket.socket()
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+    finally:
+        probe.close()
 
 
 class TestPasswordCommand:
@@ -127,15 +143,17 @@ class TestPasswordCommand:
     def test_password_brute_ssh_no_listener(self, cli_runner):
         """SSH brute against a closed port short-circuits gracefully.
 
-        Nothing should listen on 127.0.0.1:22 in the test environment; the
-        command must still succeed with structured JSON (the missing-paramiko
-        backend path is covered by unit tests in test_password.py).
+        A port that is known to be closed is used on purpose: the default
+        SSH port is often *open* on a build machine, which would turn this
+        into a live authentication attempt.  The command must still succeed
+        with structured JSON and report that no banner was seen.
 
         The SSH backend needs the optional ``paramiko`` dependency; without it
         the command reports the missing backend and exits non-zero, so the
         test is skipped in that environment.
         """
         pytest.importorskip("paramiko", reason="the SSH backend needs paramiko")
+        port = _closed_port()
         code, out, err = cli_runner(
             [
                 "password",
@@ -144,6 +162,8 @@ class TestPasswordCommand:
                 "127.0.0.1",
                 "--service",
                 "ssh",
+                "--port",
+                str(port),
                 "--wordlist",
                 "10k",
                 "--max-attempts",
@@ -151,10 +171,84 @@ class TestPasswordCommand:
                 "--json",
             ]
         )
-        assert code == 0
+        assert code == 0, err
         import json
 
         data = json.loads(out)
         assert data["service"] == "ssh"
-        if data.get("banner") is None:
-            assert data["attempts"] == 0
+        assert data["banner"] is None
+        assert data["attempts"] == 0
+        assert data["credentials"] == []
+
+    def test_password_brute_ssh_with_banner(self, cli_runner):
+        """SSH brute against a banner server reports the banner and the attempts.
+
+        This is the path that a *reachable* SSH host takes: the command must
+        not treat it as an HTTP service and must still return structured JSON.
+        """
+        pytest.importorskip("paramiko", reason="the SSH backend needs paramiko")
+        import json
+        import threading
+
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+        server.listen(4)
+        stop = threading.Event()
+
+        def _serve() -> None:
+            server.settimeout(0.2)
+            while not stop.is_set():
+                try:
+                    conn, _addr = server.accept()
+                except (TimeoutError, socket.timeout, OSError):
+                    continue
+                try:
+                    conn.sendall(b"SSH-2.0-OpenSSH_9.6p1 Debian-1\r\n")
+                    conn.settimeout(0.5)
+                    try:
+                        conn.recv(4096)
+                    except OSError:
+                        pass
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+        worker = threading.Thread(target=_serve, daemon=True)
+        worker.start()
+        try:
+            code, out, err = cli_runner(
+                [
+                    "password",
+                    "brute",
+                    "--target",
+                    "127.0.0.1",
+                    "--service",
+                    "ssh",
+                    "--port",
+                    str(port),
+                    "--wordlist",
+                    "10k",
+                    "--max-attempts",
+                    "1",
+                    "--timeout",
+                    "2",
+                    "--json",
+                ]
+            )
+        finally:
+            stop.set()
+            worker.join(timeout=3)
+            server.close()
+
+        assert code == 0, err
+        data = json.loads(out)
+        assert data["service"] == "ssh"
+        assert "SSH-2.0" in (data.get("banner") or "")
+        assert data["attempts"] == 1
+        assert data["credentials"] == []

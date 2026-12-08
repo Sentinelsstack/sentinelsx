@@ -24,17 +24,33 @@ def wait_for(predicate, timeout=5.0, interval=0.02):
     return False
 
 
+def free_port() -> int:
+    """Return a loopback port that is currently free.
+
+    The session manager binds a real socket, so the tests must not share a
+    hard-coded port: a port left in ``TIME_WAIT`` (or one that another test
+    still holds) makes the bind fail with "address already in use".
+    """
+    probe = socket.socket()
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+    finally:
+        probe.close()
+
+
 @pytest.fixture()
 def manager():
-    mgr = SessionManager("127.0.0.1", 46444)
+    mgr = SessionManager("127.0.0.1", free_port())
     yield mgr
     mgr.stop_listener()
 
 
 class TestReverseSessionFlow:
     def test_listener_registers_connection(self, manager):
+        port = manager.lport
         assert manager.start_listener()["listening"] is True
-        with socket.create_connection(("127.0.0.1", 46444), timeout=3) as client:
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
             client.settimeout(3)  # keep the socket open for the session check
             reached = wait_for(lambda: len(manager.list_sessions()) == 1)
             assert reached
@@ -48,8 +64,9 @@ class TestReverseSessionFlow:
 
     def test_no_banner_by_default(self, manager):
         """Script payloads treat inbound bytes as commands: stay silent."""
+        port = manager.lport
         manager.start_listener()
-        with socket.create_connection(("127.0.0.1", 46444), timeout=3) as client:
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
             wait_for(lambda: manager.list_sessions())
             client.settimeout(0.4)
             try:
@@ -59,8 +76,9 @@ class TestReverseSessionFlow:
             assert data == b""
 
     def test_lifecycle_events(self, manager):
+        port = manager.lport
         manager.start_listener()
-        with socket.create_connection(("127.0.0.1", 46444), timeout=3) as client:
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
             client.settimeout(3)  # keep the socket open for the event collection
             wait_for(lambda: manager.list_sessions())
         manager.close_all()
@@ -77,10 +95,11 @@ class TestReverseSessionFlow:
 
     def test_bind_conflict_raises(self):
         blocker = socket.socket()
-        blocker.bind(("127.0.0.1", 46445))
+        blocker.bind(("127.0.0.1", 0))
         blocker.listen(1)
+        port = blocker.getsockname()[1]
         try:
-            mgr = SessionManager("127.0.0.1", 46445)
+            mgr = SessionManager("127.0.0.1", port)
             with pytest.raises(RuntimeError, match="cannot bind"):
                 mgr.start_listener()
         finally:
@@ -94,6 +113,7 @@ class TestReverseSessionFlow:
 class TestInteract:
     def test_run_command_roundtrip(self, manager):
         """A scripted 'bind shell' client answers commands from its handler."""
+        port = manager.lport
 
         def fake_shell(sock):
             buf = sock.makefile("rwb", buffering=0)
@@ -104,7 +124,7 @@ class TestInteract:
                 buf.write(f"ran:{command}\n".encode())
 
         manager.start_listener()
-        with socket.create_connection(("127.0.0.1", 46444), timeout=3) as client:
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as client:
             assert wait_for(lambda: manager.list_sessions())
             worker = threading.Thread(target=fake_shell, args=(client,), daemon=True)
             worker.start()
@@ -137,7 +157,8 @@ class TestBindSessions:
     def test_add_by_connect_attaches(self):
         """Actively connecting to a listening bind shell creates a session."""
         bind = socket.socket()
-        bind.bind(("127.0.0.1", 46446))
+        bind.bind(("127.0.0.1", 0))
+        port = bind.getsockname()[1]
         bind.listen(1)
         accepted = []
         threading.Thread(
@@ -145,10 +166,10 @@ class TestBindSessions:
         ).start()
         try:
             mgr = SessionManager()
-            session = mgr.add_by_connect("127.0.0.1", 46446)
+            session = mgr.add_by_connect("127.0.0.1", port)
             assert wait_for(lambda: bool(accepted))
             assert session.origin == "bind"
-            assert session.peer == "127.0.0.1:46446"
+            assert session.peer == f"127.0.0.1:{port}"
             assert mgr.list_sessions()[0]["origin"] == "bind"
             mgr.close_session(session.id)
             assert mgr.list_sessions() == []
@@ -159,7 +180,7 @@ class TestBindSessions:
     def test_add_by_connect_refused(self):
         mgr = SessionManager()
         with pytest.raises(ConnectionError, match="cannot connect bind shell"):
-            mgr.add_by_connect("127.0.0.1", 46449)  # nothing listening
+            mgr.add_by_connect("127.0.0.1", free_port())  # nothing listening
 
     def test_bind_invalid_port(self):
         mgr = SessionManager()
@@ -180,7 +201,7 @@ class TestHelpers:
         )
 
     def test_wait_for_session_timeout(self):
-        mgr = SessionManager("127.0.0.1", 46451)  # never started
+        mgr = SessionManager("127.0.0.1", free_port())  # never started
         assert mgr.wait_for_session(timeout=0.2) is None
 
     def test_transcript_ring_cap(self):

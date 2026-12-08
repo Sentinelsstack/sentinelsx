@@ -104,15 +104,22 @@ def _ssh_banner_check(
     host: str,
     port: int,
     timeout: float,
-) -> bool:
-    """Return ``True`` if a reachable SSH-style banner is returned."""
+) -> str | None:
+    """Return the SSH banner of *host*, or ``None`` when there is none.
+
+    The banner text is returned (not a flag) because the CLI reports it to
+    the operator.  A service that answers with something that is not an SSH
+    banner counts as "no banner": the port is open but it is not SSH.
+    """
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
             sock.settimeout(timeout)
-            banner = sock.recv(256).decode("utf-8", errors="ignore")
-            return "ssh" in banner.lower() or banner.strip().endswith(":")
+            banner = sock.recv(256).decode("utf-8", errors="ignore").strip()
     except OSError:
-        return False
+        return None
+    if "ssh" in banner.lower() or banner.endswith(":"):
+        return banner
+    return None
 
 
 def brute_force(
@@ -188,14 +195,13 @@ def brute_force(
         f"service={service} host={host} port={port}",
     )
 
-    url = None
-    if service in ("http-basic", "http-form"):
+    def _http_url() -> str:
+        """Build the URL of the HTTP endpoint (HTTP services only)."""
         scheme = "https" if ssl else "http"
-        if not path.startswith("/"):
-            path = "/" + path
-        url = f"{scheme}://{host}:{port}{path}"
+        prefix = path if path.startswith("/") else "/" + path
+        return f"{scheme}://{host}:{port}{prefix}"
 
-    banner = None
+    banner: str | None = None
     if service == "ssh":
         banner = _ssh_banner_check(host, port, timeout)
         if not banner:
@@ -214,15 +220,18 @@ def brute_force(
     pairs = _candidates(wordlist, usernames)
     stop = threading.Event()  # signalled as soon as a credential is found
 
-    assert url is not None, "url must be set for HTTP services"
-
     def _try_pair(pair: tuple) -> dict[str, str] | None:
         username, password = pair
         if service == "http-basic":
-            ok = _http_basic_auth(url, username, password, timeout)
+            ok = _http_basic_auth(_http_url(), username, password, timeout)
         elif service == "http-form":
             ok = _http_form_auth(
-                url, username, password, timeout, username_field, password_field
+                _http_url(),
+                username,
+                password,
+                timeout,
+                username_field,
+                password_field,
             )
         elif service == "ssh":
             ok = _try_ssh_password(host, port, username, password, timeout)

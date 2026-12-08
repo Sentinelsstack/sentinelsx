@@ -1,5 +1,10 @@
 """Integration tests for 'sentinelsx report' command."""
 
+from pathlib import Path
+
+#: The repository checkout (the directory that holds the ``sentinelsx`` package).
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
 
 class TestReportCommand:
     """Test the report subcommand."""
@@ -117,10 +122,11 @@ class TestReportCommand:
         """report with combined scan + defensive data."""
         # First run defensive to get assessment
         import subprocess
+        import sys
 
         result = subprocess.run(
             [
-                "python",
+                sys.executable,
                 "-m",
                 "sentinelsx.cli.main",
                 "defensive",
@@ -132,7 +138,7 @@ class TestReportCommand:
             ],
             capture_output=True,
             text=True,
-            cwd=r"C:\xampp\htdocs\StrikeX",
+            cwd=str(PROJECT_ROOT),
         )
         if result.returncode == 0:
             import json

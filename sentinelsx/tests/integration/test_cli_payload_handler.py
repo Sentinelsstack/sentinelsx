@@ -4,6 +4,20 @@ from __future__ import annotations
 
 import socket
 import time
+from pathlib import Path
+
+#: The repository checkout (the directory that holds the ``sentinelsx`` package).
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _free_port() -> int:
+    """Return a loopback port that is currently free."""
+    probe = socket.socket()
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+    finally:
+        probe.close()
 
 
 class TestPayloadCommand:
@@ -113,7 +127,15 @@ class TestHandlerCommand:
     def test_handler_detects_callback(self, cli_runner):
         """Blocking handler with --duration; connect a fake reverse shell."""
         code, out, _err = cli_runner(
-            ["handler", "--lhost", "127.0.0.1", "--lport", "46461", "--duration", "2.5"]
+            [
+                "handler",
+                "--lhost",
+                "127.0.0.1",
+                "--lport",
+                str(_free_port()),
+                "--duration",
+                "2.5",
+            ]
         )
         assert code == 0
         # the connection MUST land before the handler shuts down if we
@@ -123,11 +145,12 @@ class TestHandlerCommand:
 
     def test_handler_bind_refused_clean_error(self, cli_runner):
         blocker = socket.socket()
-        blocker.bind(("127.0.0.1", 46462))
+        blocker.bind(("127.0.0.1", 0))
+        port = blocker.getsockname()[1]
         blocker.listen(1)
         try:
             code, out, err = cli_runner(
-                ["handler", "--lhost", "127.0.0.1", "--lport", "46462"]
+                ["handler", "--lhost", "127.0.0.1", "--lport", str(port)]
             )
             assert code == 1
             assert "cannot bind" in (out + err)
@@ -139,6 +162,7 @@ class TestHandlerCommand:
         import subprocess
         import sys
 
+        port = _free_port()
         proc = subprocess.Popen(
             [
                 sys.executable,
@@ -148,12 +172,12 @@ class TestHandlerCommand:
                 "--lhost",
                 "127.0.0.1",
                 "--lport",
-                "46463",
+                str(port),
                 "--duration",
                 "4",
                 "--json",
             ],
-            cwd="C:/xampp/htdocs/StrikeX",
+            cwd=str(PROJECT_ROOT),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -164,7 +188,7 @@ class TestHandlerCommand:
             connected = False
             while time.time() < deadline and not connected:
                 try:
-                    client = socket.create_connection(("127.0.0.1", 46463), timeout=1)
+                    client = socket.create_connection(("127.0.0.1", port), timeout=1)
                     connected = True
                 except OSError:
                     time.sleep(0.2)
