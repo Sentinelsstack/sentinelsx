@@ -8,6 +8,21 @@ All notable changes to SentinelsX are documented here. The format is based on
 
 ### Fixed
 
+- **`password brute --service ssh` (and `--service tcp`) always crashed**: the
+  engine built the HTTP URL unconditionally and asserted that it was set, so
+  every non-HTTP run exited with "url must be set for HTTP services" as soon as
+  the target answered. The URL is now built lazily, and the SSH banner probe
+  returns the banner text that the report shows.
+- **Stopping a handler did not free its port**: `stop_listener()` closed the
+  listening socket but returned before the accept and health threads had
+  exited, so immediately rebinding the same port (a restart, or a test that
+  reuses it) failed with "address already in use". The threads are joined and
+  their references cleared before the call returns.
+- **The CLI tests depended on the machine**: they used a hardcoded checkout
+  path and a set of fixed ports, and the SSH short-circuit test assumed that
+  nothing was listening on port 22 (CI runners run `sshd` there). The tests now
+  derive the checkout from `__file__`, take ephemeral ports, and probe a port
+  that is known to be closed, so they pass on Linux and Windows runners alike.
 - **The test suite failed without the optional SSH extra**: `password brute
   --service ssh` needs `paramiko`; without it the command reports the missing
   backend and exits non-zero, so the integration test failed in every

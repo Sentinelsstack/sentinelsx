@@ -1645,6 +1645,8 @@ def build() -> Path:
                 ["The type checker fails after a dependency upgrade", "Check against the newest releases: the annotations follow the current SQLAlchemy and dnspython APIs (pip install -U && python -m mypy sentinelsx)"],
                 ["The CI dependency audit fails", "The audit covers the resolved dependency set of the project (pip/setuptools are excluded because the runner image manages them); a transient advisory-service outage is retried once"],
                 ["The SSH password audit reports a missing backend", "Install the optional extra: pip install '.[ssh]' - the SSH brute-force backend needs paramiko"],
+                ["password brute --service ssh/tcp exits with \"url must be set for HTTP services\"", "Fixed in this release: the HTTP URL is only built for HTTP services, so SSH and TCP runs now proceed normally"],
+                ["handler fails with \"address already in use\" after a restart", "Fixed in this release: stopping the handler now waits for its accept/health threads, so the port is free when the command returns"],
             ],
             widths=[70 * mm, None],
         ),
